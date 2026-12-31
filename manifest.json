@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
   "name": "NightCamp BOT",
-  "version": "0.0.10",
+  "version": "0.0.11",
   "description": "บอทดูแลตัวละคร Night Camp: ตายกลับค่าย ต้มยา ซ่อม ขายของ",
+  "permissions": ["alarms", "notifications"],
   "background": {
     "service_worker": "bg.js"
   },
