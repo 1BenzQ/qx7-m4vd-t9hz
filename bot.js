@@ -27,7 +27,7 @@
   // ===== กันพังลามแบบโดมิโน: ส่วนไหนของแผงพัง → ขึ้นแค่กล่องเตือนตรงนั้น ส่วนอื่นและตัวบอทยังทำงานต่อ =====
   const ISO_ERR = {};
   const newsNew = () => { try { return localStorage.getItem('ncbx_news') !== BOT_VER; } catch (e) { return false; } };   // ยังไม่ได้เปิดอ่านของรุ่นนี้
-  const BOT_VER = '0.0.19';   // ต้องตรงกับ manifest.json (แสดงที่หัวแผง)
+  const BOT_VER = '0.0.20';   // ต้องตรงกับ manifest.json (แสดงที่หัวแผง)
   const iso = (name, fn) => { try { const r = fn(); return r == null ? '' : r; } catch (e) {
     const now = Date.now(), msg = (e && e.message) || String(e);
     if (!ISO_ERR[name] || now - ISO_ERR[name].t > 60000) { ISO_ERR[name] = { t: now, msg }; try { console.warn('[NightCamp BOT] ' + name + ':', e); } catch (x) { } }
@@ -218,13 +218,15 @@
     if (!st || st.matchId || st.status === 'online') return false;
     return [...document.querySelectorAll('button')].some(b => /^เข้าเล่น$/.test((b.innerText || '').trim()) && b.getClientRects().length > 0);
   } catch (e) { return false; } };
+  // v0.0.20: เห็นหน้าเลือกตัวแล้ว = ข้อมูลตัวละครในเกมเป็นของเก่า ไม่เชื่อจนกว่าจะเข้าเกมจริง (มี matchId) · เดิมยังเห็นว่า "ตายอยู่" เลยวนทำวงจรค่ายที่หน้านี้
+  let LOBBY_ON = false;
   const inLobby = () => { try {
-    if (!lobbyRaw()) { LOBBY_T = 0; return false; }
-    if (!window.NC.Online.getState().playerId) return true;
-    if (!LOBBY_T) LOBBY_T = Date.now(); return Date.now() - LOBBY_T >= 20000;
+    if (!lobbyRaw()) { LOBBY_T = 0; if (LOBBY_ON) { const st = window.NC.Online.getState() || {}; if (st.matchId || st.status === 'online') LOBBY_ON = false; } return LOBBY_ON; }
+    if (!LOBBY_T) LOBBY_T = Date.now(); if (!window.NC.Online.getState().playerId || Date.now() - LOBBY_T >= 3000) LOBBY_ON = true; return LOBBY_ON;
   } catch (e) { return false; } };
   const readState = () => {
-    const g = inLobby() ? null : GM();   // หน้าเลือกตัวละคร = ยังไม่เข้าเกม (ไม่เชื่อข้อมูลตัวละครเก่าที่ค้าง)
+    if (inLobby()) return { gold: null, w: null, wMax: null, red: null, blue: null, redSz: null, blueSz: null, dead: false, auto: false };
+    const g = GM();   // หน้าเลือกตัวละคร = ยังไม่เข้าเกม (ไม่เชื่อข้อมูลตัวละครเก่าที่ค้าง)
     if (g) { const p = g.player, ld = p.load || {};
       const sz = { 'เล็ก': '', 'กลาง': 'M', 'ใหญ่': 'L' };
       const pot = (pre, size) => { const v = k => +p[pre + k] || 0; return size === 'รวม' ? v('') + v('M') + v('L') : (sz[size] != null ? v(sz[size]) : null); };
@@ -2126,8 +2128,26 @@
   const stopInCamp = (st, msg, title) => { S.running = false; S.lastRun = Date.now() - (S.runAt || Date.now()); S.status = 'หยุด: ' + st; document.title = '⚠ ' + title + ' - NightCamp'; log('⛔ หยุดบอทในค่าย: ' + msg); ui(); };
   // ลำดับ: วาร์ปค่าย → ต้มยา (ใช้วัสดุขยะ 2 ชิ้น → ยา 1 ขวด = เบาลง ต้องทำก่อนขาย ไม่งั้นวัสดุต้มยาโดนขาย) → ซ่อม → ฝาก/ขาย/ถอน/ขาย → ซื้อของตลาด → ซื้อยาส่วนที่ขาด → สกิล
   //       → ด่านตรวจน้ำหนัก (< 85% ถึงออกได้ · เกมหยุดออโต้ที่ 90%) → เลือกแมพ → ไปฟาร์ม
+  // ===== v0.0.20: อ่านจำนวนคนแต่ละแชนแนลในแมพที่ยืนอยู่ → จดลง Log อย่างเดียว ยังไม่ย้าย =====
+  const CHN = { at: 0, tryT: 0, sig: '', said: 0 };
+  const chWin = () => [...document.querySelectorAll('.win,[class*="win" i],[class*="chan" i],[id*="chan" i],[role=dialog]')].find(w => !w.closest('#ncbot,#ncbot-side,#ncbot-set,#ncbot-dside,#ncbx-dark') && w.getClientRects().length > 0 && /แชนแนล/.test(w.textContent || '') && /CH\s*\d+\s+[\d,]+\s*คน/.test(w.innerText || ''));
+  // ปิดหน้าแชนแนลที่บอทเปิดเอง (ไม่กดปุ่ม "ย้าย" เด็ดขาด)
+  const chClose = async () => { await closeAll(); let w = chWin(); if (!w) return; const x = [...w.querySelectorAll('button,[role=button]')].find(b => b.dataset.sqb === 'close' || /^[✕✖×xX]$/.test((b.innerText || '').trim()) || /^(ปิด|close)$/i.test(b.title || b.getAttribute('aria-label') || '')); if (x) { fire(x); await waitFor(() => !chWin(), 1200, 80); } if (chWin()) { const b = chBtn(); if (b) { fire(b); await waitFor(() => !chWin(), 1200, 80); } } if (chWin()) { CHN.tryT = Date.now() + 864e5; log('🔀 แชนแนล: ปิดหน้าต่างเองไม่ได้ → ไม่เปิดเองอีก'); } };
+  const chParse = t => { const L = []; for (const m of String(t || '').matchAll(/CH\s*(\d+)\s+([\d,]+)\s*คน\s+แมพนี้\s+(\d+)\s*\/\s*(\d+)/g)) L.push({ ch: +m[1], all: num(m[2]), n: +m[3], cap: +m[4] }); const c = /ตอนนี้\s*:?\s*CH\s*(\d+)/.exec(String(t || '')); return { me: c ? +c[1] : +chId() || 0, L }; };
+  const chLog = R => { const me = R.L.find(x => x.ch === R.me), low = R.L.filter(x => x.ch !== R.me).sort((a, b) => a.n - b.n || a.all - b.all).slice(0, 5); CHN.at = Date.now(); CHN.last = R;
+    log('🔀 แชนแนล (' + (mapNameOf(gameMap()) || hudMap() || '-') + '): อยู่ CH ' + (R.me || '?') + (me ? ' มี ' + me.n + '/' + me.cap + ' คน' : '') + ' · คนน้อยสุด ' + low.map(x => 'CH ' + x.ch + ' ' + x.n + '/' + x.cap).join(', ') + ' · อ่านได้ ' + R.L.length + ' แนล (แค่จด ยังไม่ย้าย)'); };
+  // หาชื่อข้อมูลแนลในเกม จดครั้งเดียวต่อการโหลดหน้า (เอาไว้ดึงตรงๆ ในรุ่นหน้า) · จดแค่ชื่อ ไม่เรียกใช้
+  const chProbe = () => { if (CHN.said) return; CHN.said = 1; try { const N = window.NC || {}, out = [], re = /chan/i, add = (p, o) => { for (const k of Object.keys(o || {})) if (re.test(k)) { const v = o[k]; out.push(p + k + (typeof v === 'function' ? '()' : v && typeof v === 'object' ? '{' + Object.keys(v).slice(0, 12).join(',') + '}' : '=' + String(v).slice(0, 20))); } };
+      add('NC.', N); add('Online.', N.Online); add('snap.', N.Online && N.Online.snap); add('state.', N.Online && N.Online.getState && N.Online.getState()); log('🔎 ข้อมูลแชนแนลในเกม: ' + (out.join(' · ').slice(0, 700) || 'ไม่เจอชื่อที่เกี่ยว')); } catch (e) { } };
+  // ปุ่มบนจอเกมที่บอกแนลปัจจุบัน เช่น "CH 3"
+  const chBtn = () => { const L = [...document.querySelectorAll('button,[role=button],[data-a],[data-w]')].filter(e => !e.closest('#ncbot,#ncbot-side,#ncbot-set,#ncbot-dside,#ncbx-dark,.win') && e.getClientRects().length && /^(แชนแนล\s*)?(CH|Ch)\s*\.?\s*\d+(\s+[\d,]+\s*คน)?$/.test((e.innerText || '').trim().replace(/\s+/g, ' '))); return L[0] || null; };
+  const chRead = async () => { if (Date.now() - CHN.at < 20 * 60000 || Date.now() - CHN.tryT < 30 * 60000) return; const gm = gameMap(); if (!gm || gm === cfg.campMap || inLobby()) return; const v = readVitals().hp; if (v && v.max && v.v / v.max < 0.5) return;
+    CHN.tryT = Date.now(); chProbe(); let w = chWin(), mine = false; if (!w) { const b = chBtn(); if (!b) { log('🔀 แชนแนล: หาปุ่มเปิดหน้าแชนแนลไม่เจอ → เปิดหน้านี้ในเกมเองสักครั้ง บอทจะอ่านให้'); return; } fire(b); mine = true; w = await waitFor(chWin, 3000, 150); }
+    if (w) { const R = chParse(w.innerText); if (R.L.length) chLog(R); } else log('🔀 แชนแนล: กดเปิดแล้วไม่มีรายชื่อแนลขึ้น'); if (mine) await chClose(); };
+  // เปิดหน้าแชนแนลเองเมื่อไร บอทอ่านให้ด้วย
+  setInterval(() => { try { const w = chWin(); if (!w) { CHN.sig = ''; return; } if (CHN.sig) return; const R = chParse(w.innerText); if (!R.L.length) return; CHN.sig = '1'; if (Date.now() - CHN.at > 5000) { chProbe(); chLog(R); } } catch (e) { } }, 2000);
   const campCycle = async why => {
-    S.campSince = 0; S.status = 'กลับค่าย: ' + why; log('เข้าวงจรค่าย (' + why + ')'); ui();
+    S.campSince = 0; S.status = 'กลับค่าย: ' + why; log('เข้าวงจรค่าย (' + why + ')'); ui(); if (/^(น้ำหนัก|ยา|ความทน|ทน)/.test(why)) try { await chRead(); } catch (e) { if (e && e.message === 'STOP') throw e; }
     const STEP = { 'วาร์ป': 'กลับค่าย (วาร์ป/เดิน)', 'ต้มยา': 'ต้มยา', 'ซ่อม': 'ซ่อมอุปกรณ์', 'ซ่อมซ้ำ': 'ซ่อมอุปกรณ์ (รอบสอง)', 'ขาย/ซื้อ': 'เข้าร้านลุงโกโก้', 'สกิล': 'ตรวจ/ตั้งสกิล', 'ฝากทั้งหมด': 'ฝากวัสดุเข้าคลัง (น้ำหนักเกิน)' };
     const T = {}, T0 = Date.now(), tm = async (k, f) => { const t = Date.now(); S.status = 'ค่าย · ' + (STEP[k] || k); ui(); try { return await f(); } finally { T[k] = (T[k] || 0) + (Date.now() - t) / 1000; } };
     const tLog = () => { const L = Object.keys(T).filter(k => T[k] >= 0.1).map(k => k + ' ' + T[k].toFixed(1)); log('⏱ วงจรค่าย ' + ((Date.now() - T0) / 1000).toFixed(1) + ' วิ' + (L.length ? ' (' + L.join(' · ') + ')' : '')); };
@@ -4008,7 +4028,7 @@
   const bossIds = b => [b.key, b.boss, 'n:' + bossName(b)].filter(Boolean);
   const bossDown = b => { try { const D = cfg.bossDown; if (!D || !b) return false; const c = chId(), now = Date.now(); return bossIds(b).some(k => D[c + '|' + k] > now); } catch (e) { return false; } };
   /* v1.48.127 กลับแมพเดิมหลังบอสหมดเวลา: แยกเป็นฟังก์ชัน · ใช้ทั้งตอนบอททำงาน (วาร์ปกลับ) · ตอนหยุดบอท/กดเริ่ม (แค่คืนค่า "แมพฟาร์ม" ให้เป็นแมพที่ตั้งไว้เดิม ไม่เดินไปเอง) */
-  const bossBackStill = bb => { const now = Date.now(), L = BOSS.list; return bb.fb ? (now < bb.until && !((cfg.bossDown || {})[chId() + '|' + bb.bk] > now)) : L && bb.bk ? L.some(b => b.live && b.end > now && !bossDown(b) && b.boss === bb.bk) : L ? L.some(b => b.live && b.end > now && bossMapId(b) === bb.map) : now < bb.until + 60000; };
+  const bossBackStill = bb => { const now = Date.now(), L = BOSS.list; return bb.fb ? ((now < bb.until || (L || []).some(b => b.live && b.end > now && b.boss === bb.bk && bossMapId(b) === bb.map)) && !((cfg.bossDown || {})[chId() + '|' + bb.bk] > now)) : L && bb.bk ? L.some(b => b.live && b.end > now && !bossDown(b) && b.boss === bb.bk) : L ? L.some(b => b.live && b.end > now && bossMapId(b) === bb.map) : now < bb.until + 60000; };
   const bossBackCfg = () => { const bb = cfg.bossBack; if (!bb || !bb.map || AM() || bossBackStill(bb)) return false; cfg.farmMap = bb.map; cfg.farmName = bb.name || bb.map; cfg.bossBack = null; save(); log('👑 บอสหมดเวลาแล้ว → แมพฟาร์มกลับเป็น ' + cfg.farmName); return true; };
   const bossBackNow = () => { const bb = cfg.bossBack; if (!bb || !bb.map || AM()) return false; cfg.farmMap = bb.map; cfg.farmName = bb.name || bb.map; cfg.bossBack = null; save(); log('หยุดบอท: คืนช่อง "แมพฟาร์ม" เป็นแมพที่เลือกไว้ (' + cfg.farmName + ') · แมพนั้นยังพักอยู่ก็ไม่เป็นไร ตอนกดเริ่มบอทจะไปแมพแนะนำ/สำรองให้อีกรอบ'); return true; };   // v1.48.127: หยุดบอท = ช่องแมพกลับเป็นของที่ผู้เล่นเลือก ไม่ค้างเป็นแมพที่หนีไป
   // v1.48.127: กดเริ่มตอนแมพฟาร์มพักเพราะบอสอยู่ → ทำตามที่ตั้งไว้ตอนหนีบอส (แมพแนะนำ / แมพสำรอง) · ไม่ได้ไป = false (ให้เรียกใช้รอในค่าย)
@@ -4192,22 +4212,31 @@
   const dgBoss = e => { try { const L = BOSS.list || []; return !!(e && e.online && e.stype && L.some(b => e.stype === b.boss || bossForm1(e.stype) === b.boss)); } catch (er) { return false; } };
   const DG_QUIET = /^(idle|chase|return|recover|dead|roar|awake|walk|move|wander|stun|sleep|freeze|hit|hurt|die|death)$/i;
   const DG_PLAIN = /^(windup|strike|attack|atk|melee|bite|claw|slash|hit)(_windup)?$/i;
-  const dgSched = (e, why, wind) => { try {
+  // v0.0.20: พื้นที่ท่าที่เกมส่งมากับบอส (จุดเริ่ม มุม ยาว กว้าง หรือวงกลม) → รู้ว่าเรายืนอยู่ในแนวไหม · คืน null = ท่านี้ไม่บอกขนาด
+  // เผื่อยาว 180 เพราะระหว่างง้างท่าเรายังเดินเข้าหาได้ · เผื่อข้าง 60 = ความกว้างตัว
+  const dgArea = (a, P) => { if (!a || !isFinite(a.x) || !isFinite(a.y)) return null; const dx = P.x - a.x, dy = P.y - a.y, r = +a.r || +a.rad || 0;
+    if (+a.len > 0 && isFinite(a.ang)) { const c = Math.cos(a.ang), s = Math.sin(a.ang), al = dx * c + dy * s, sd = dy * c - dx * s, hw = (+a.w || 200) / 2; return { in: al >= -120 && al <= +a.len + 180 && Math.abs(sd) <= hw + 60, dir: sd >= 0 ? [-s, c] : [s, -c] }; }
+    if (r > 0) { const d = Math.hypot(dx, dy); return { in: d <= r + 100, dir: d > 1 ? [dx / d, dy / d] : null }; }
+    return null; };
+  const dgAreas = (A, P) => { if (!Array.isArray(A) || !A.length) return null; const L = A.map(a => dgArea(a, P)); if (L.some(x => !x)) return null; return L.find(x => x.in) || { in: false }; };
+  const dgSched = (e, why, wind, ar) => { try {
       if (!cfg.bossDodge || !S.running) return; const g = GM(), P = g && g.player; if (!P || P.dead > 0 || !e) return;
       const dist = Math.hypot((+e.x || 0) - P.x, (+e.y || 0) - P.y), R = +cfg.dodgeRange > 0 ? +cfg.dodgeRange : 350;
-      if (dist > R) { dgRec('  ↳ ไม่หลบ: ห่าง ' + Math.round(dist) + ' > ' + R); return; }
+      const A = dgAreas(ar, P); if (A) { e._dgArT = Date.now(); if (dist > 2500) return; }   // รู้ขนาดท่า → ตัดสินตอนใกล้โดน จากแนวท่าจริง ไม่ใช้ระยะ
+      else if (/^สถานะ/.test(why) && Date.now() - (e._dgArT || 0) < 2500) return;   // ท่าเดียวกันที่ตัดสินจากแนวไปแล้ว
+      else if (dist > R) { dgRec('  ↳ ไม่หลบ: ห่าง ' + Math.round(dist) + ' > ' + R + ' (ท่านี้เกมไม่บอกขนาด)'); return; }
       if (DG.pend && DG.pend.at > performance.now() - 300) return;
       const w = +wind > 0 ? +wind : 0, delay = w > 0 ? Math.max(0, w - 0.22) : 0.3;
-      DG.pend = { at: performance.now() + delay * 1000, e, why, dist, w }; dgRec('  ↳ จะแดชใน ' + delay.toFixed(2) + ' วิ (' + why + ')');
+      DG.pend = { at: performance.now() + delay * 1000, e, why, dist, w, ar: A ? ar : null }; dgRec('  ↳ ' + (A ? 'ดูแนวท่าใน ' : 'จะแดชใน ') + delay.toFixed(2) + ' วิ (' + why + ')');
     } catch (er) { } };
   const dgMon = (e, m) => { try {
-      if (!dgBoss(e)) return; if (m && m.tgt != null) e._dgTgt = m.tgt; const first = !e._dgSeen; e._dgSeen = 1; const st = String((m && m.state) || ''), prev = e._dgSt, c = m && m.boss && m.boss.c;
+      if (!dgBoss(e)) return; if (m && m.tgt != null) e._dgTgt = m.tgt; if (m && (m.tgt != null || m.state)) e._dgAim = m.tgt != null ? m.tgt : null; const first = !e._dgSeen; e._dgSeen = 1; const st = String((m && m.state) || ''), prev = e._dgSt, c = m && m.boss && m.boss.c;
       e._dgSt = st; const newCast = c && c.at != null && c.at !== e._dgCast; if (newCast) e._dgCast = c.at;
       if (st === prev && !newCast) return;
       const nm = (e.name || e.stype || 'บอส') + '', dist = (GM() && GM().player) ? Math.round(Math.hypot((+e.x || 0) - GM().player.x, (+e.y || 0) - GM().player.y)) : -1;
       dgRec('👑 ' + nm + ' สถานะ ' + (prev || '-') + '→' + (st || '-') + (c ? ' · boss.c mv=' + c.mv + ' wu=' + c.wu + ' areas=' + (c.a ? c.a.length : 0) : '') + ' · ห่าง ' + dist + (m && m.tgt != null ? ' · เล็ง' + (isMe(m.tgt) ? 'เรา' : 'คนอื่น') : '')); if (newCast) { try { dgRec('    ข้อมูลท่า ' + JSON.stringify(c).slice(0, 500) + ' · บอส ' + Math.round(e.x) + ',' + Math.round(e.y) + (GM() && GM().player ? ' · เรา ' + Math.round(GM().player.x) + ',' + Math.round(GM().player.y) : '')); } catch (er) { } }
       if (first) return;
-      if (newCast) { dgSched(e, 'ท่า ' + (c.mv || '?'), typeof c.wu === 'number' ? c.wu : 0); return; }
+      if (newCast) { dgSched(e, 'ท่า ' + (c.mv || '?'), typeof c.wu === 'number' ? c.wu : 0, c.a); return; }
       if (!st || DG_QUIET.test(st)) return;
       if (DG_PLAIN.test(st) && !cfg.dodgeAll) return;
       if (/_windup$|^windup$|slam|charge|breath|swoop|leap|lob|spin|sweep|quake|bolt|shard|spike|pool|howl|pull|blast|cast|summon|rush|smash|stomp|fire|flame|storm/i.test(st)) dgSched(e, 'สถานะ ' + st, 0);
@@ -4245,11 +4274,13 @@
       if (!S.dgHook && window.NC && NC.playerUpdate && typeof NC.playerUpdate.around === 'function') { S.dgHook = true;
         NC.playerUpdate.around('ncbot/dodge', function (next, g, dt) {
           const pd = DG.pend; let I = null, sx = 0, sy = 0, set = false, autoOff = false, mSv = null;
-          try { if (pd && performance.now() >= pd.at) { DG.pend = null; const P = g && g.player;
-              if (cfg.bossDodge && S.running && P && NC.DASH && !(P.dead > 0) && !P.dash && !P.casting && !P.channel && !g.paused && !(P.cd && P.cd.dash > 0)) {
+          try { if (pd && performance.now() >= pd.at) { DG.pend = null; const P = g && g.player, AR = pd.ar && P ? dgAreas(pd.ar, P) : null;
+              if (AR && !AR.in) dgRec('  ↳ ไม่หลบ: อยู่นอกแนวท่า');
+              else if (cfg.bossDodge && S.running && P && NC.DASH && !(P.dead > 0) && !P.dash && !P.casting && !P.channel && !g.paused && !(P.cd && P.cd.dash > 0)) {
                 let ax = P.x - (+pd.e.x || P.x), ay = P.y - (+pd.e.y || P.y); const L = Math.hypot(ax, ay); if (L < 1) { ax = P.face < 0 ? -1 : 1; ay = 0; } else { ax /= L; ay /= L; }
                 let best = [ax, ay]; const w = g.world;
-                if (w && typeof w.fits === 'function') for (const da of [0, 0.87, -0.87, 1.75, -1.75, 2.6, -2.6]) { const c = Math.cos(da), s2 = Math.sin(da), dx = ax * c - ay * s2, dy = ax * s2 + ay * c; if (w.fits(P.x + dx * 300, P.y + dy * 240, 24)) { best = [dx, dy]; break; } }
+                const okD = d => !(w && typeof w.fits === 'function') || w.fits(P.x + d[0] * 300, P.y + d[1] * 240, 24), side = AR && AR.dir ? [AR.dir, [-AR.dir[0], -AR.dir[1]]].find(okD) : null;   // รู้แนวท่า → แดชออกด้านข้างที่ใกล้สุด
+                if (side) best = side; else if (w && typeof w.fits === 'function') for (const da of [0, 0.87, -0.87, 1.75, -1.75, 2.6, -2.6]) { const c = Math.cos(da), s2 = Math.sin(da), dx = ax * c - ay * s2, dy = ax * s2 + ay * c; if (w.fits(P.x + dx * 300, P.y + dy * 240, 24)) { best = [dx, dy]; break; } }
                 const M = g.mouse; if (M) { mSv = [M.active, M.wx, M.wy]; M.active = true; M.wx = P.x + best[0] * 100; M.wy = P.y - 60 + best[1] * 100; set = true; }   // ชี้ทิศแดชด้วยเมาส์ (ไม่แตะ input.mx/my) เหมือนคนเล่นเอง → ออโต้ของเกมไม่หลุด
                 else { I = g.input; if (I) { sx = I.mx; sy = I.my; I.mx = best[0]; I.my = best[1]; set = true; if (NC.Auto && NC.Auto.on) { NC.Auto.on = false; autoOff = true; } } }   // (สำรอง เมื่อไม่มีเมาส์)
                 NC.DASH.press(); DG.n++; const now = Date.now(); if (now - DG.lastFire > 4000) log('🛡 หลบ ' + (pd.e.name || 'บอส') + ' (' + pd.why + ') · ห่าง ' + Math.round(pd.dist) + ' px'); DG.lastFire = now; dgRec('🛡 แดชแล้ว (' + pd.why + ')');
@@ -4320,17 +4351,18 @@
   const fleeDist = () => Math.max(100, Math.min(3000, +cfg.fleeDist || 700));
   const FL = { cur: null, near: 0, seen: 0, hp: 0, hit: 0 };
   const fleeScan = () => { const bar = bossBar(), now = Date.now(), endOf = b => b.live && b.end > now ? b.end : now + (bar && bar.left > 0 ? bar.left : 10 * 60000);
-    const A = bossPos().filter(r => r.dist != null).sort((a, b) => a.dist - b.dist)[0]; if (A) return { b: Object.assign({}, A.b, { end: endOf(A.b) }), e: A.e, dist: A.dist, x: A.x, y: A.y };
+    const A = bossPos().filter(r => r.dist != null).sort((a, b) => a.dist - b.dist)[0]; if (A) return { b: Object.assign({}, A.b, { end: endOf(A.b) }, A.b.live && A.b.end > now ? {} : { fallback: 1 }), e: A.e, dist: A.dist, x: A.x, y: A.y };
     const B = bossBarOnly(), P = GM() && GM().player; if (!B || !B.ent || !P) return null; const x = +B.ent.x, y = +B.ent.y; return isFinite(x) && isFinite(y) ? { b: B, e: B.ent, dist: Math.hypot(x - P.x, y - P.y), x, y } : null; };
   const isMe = t => { try { if (t == null || t === '') return false; const s = NC.Online.getState(), self = (s.lastSnapshot || {}).self || {}; return [s.playerId, self.id].filter(v => v != null).some(v => String(v) === String(t)); } catch (e) { return false; } };
   const fleeOn = () => cfg.bossMode === 'flee' && S.running && !inLobby() && !inCampHud();
-  const fleeWatch = () => { const now = Date.now(), P = GM() && GM().player; if (!P || P.dead > 0 || !fleeOn()) { FL.cur = null; FL.near = FL.hit = 0; FL.hp = P ? P.hp : 0; return; }
-    const c = fleeScan(); FL.cur = c; if (!c) { FL.near = FL.hit = 0; FL.hp = P.hp; return; } FL.seen = now;
+  const fleeWatch = () => { const now = Date.now(), P = GM() && GM().player; if (!P || P.dead > 0 || !fleeOn()) { FL.cur = null; FL.near = FL.hit = FL.aim = 0; FL.hp = P ? P.hp : 0; return; }
+    let c = fleeScan(); { const A = bossPos().find(r => r.dist != null && r.e && r.e.hp > 0 && isMe(r.e._dgAim)); if (A && (!c || c.e !== A.e)) c = { b: Object.assign({}, A.b, A.b.live && A.b.end > now ? { end: A.b.end } : { end: now + 10 * 60000, fallback: 1 }), e: A.e, dist: A.dist, x: A.x, y: A.y }; const on = !!(A && c); if (on && !FL.aim) FL.aim = now; else if (!on) FL.aim = 0; if (FL.aim && !S.busy && now - (S.bossFleeAt || 0) > 10000) setTimeout(() => { tick(); }, 0); }   // v0.0.20: บอสเล็งเรา = หนีเลย ไม่รอให้เข้าใกล้
+    FL.cur = c; if (!c) { FL.near = FL.hit = 0; FL.hp = P.hp; return; } FL.seen = now;
     if (c.dist <= fleeDist()) { if (!FL.near) FL.near = now; } else FL.near = 0;
     if (FL.hp > 0 && FL.hp - P.hp >= (+P.maxHp || 0) * 0.01 && FL.hp - P.hp > 0 && isMe(c.e._dgTgt)) FL.hit = now; FL.hp = P.hp; };
   setInterval(() => { try { fleeWatch(); } catch (e) { } }, 500);
-  const fleeWhy = () => { const c = FL.cur, now = Date.now(); if (!c) return ''; if (FL.hit && now - FL.hit < 15000) return 'โดนบอสตี · ห่าง ' + Math.round(c.dist); if (FL.near && now - FL.near >= 2000) return 'บอสอยู่ใกล้ ' + Math.round(c.dist); return ''; };
-  const fleeTxt = () => { if (cfg.bossMode !== 'flee') return ''; const c = FL.cur; if (!S.running) return 'ตั้งหนีไว้ · เริ่มทำงานเมื่อกดเริ่มบอท'; if (!c) return 'ยังไม่เห็นตัวบอส · ฟาร์มต่อ'; const d = Math.round(c.dist).toLocaleString(); return c.dist <= fleeDist() ? '<b style="color:#ff8f8f">🏃 บอสอยู่ใกล้ ' + d + ' · หนี</b>' : 'บอสอยู่ไกล ' + d + ' · ฟาร์มต่อ'; };
+  const fleeWhy = () => { const c = FL.cur, now = Date.now(); if (!c) return ''; if (FL.aim) return 'บอสเล็งเรา · ห่าง ' + Math.round(c.dist); if (FL.hit && now - FL.hit < 15000) return 'โดนบอสตี · ห่าง ' + Math.round(c.dist); if (FL.near && now - FL.near >= 2000) return 'บอสอยู่ใกล้ ' + Math.round(c.dist); return ''; };
+  const fleeTxt = () => { if (cfg.bossMode !== 'flee') return ''; const c = FL.cur; if (!S.running) return 'ตั้งหนีไว้ · เริ่มทำงานเมื่อกดเริ่มบอท'; if (!c) return 'ยังไม่เห็นตัวบอส · ฟาร์มต่อ'; const d = Math.round(c.dist).toLocaleString(); return FL.aim ? '<b style="color:#ff8f8f">🏃 บอสเล็งเรา · หนี</b>' : c.dist <= fleeDist() ? '<b style="color:#ff8f8f">🏃 บอสอยู่ใกล้ ' + d + ' · หนี</b>' : 'บอสอยู่ไกล ' + d + ' · ฟาร์มต่อ'; };
   // แมพที่รู้ว่ามีบอสเป็นๆ อยู่ (ตาราง/ประกาศ/เห็นตัว)
   const bossMapSet = () => { try { return new Set(Object.keys(bossLoc('ch').out)); } catch (e) { return new Set(); } };
   const segDist = (ax, ay, bx, by, px, py) => { const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy, t = L ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L)) : 0; return Math.hypot(ax + dx * t - px, ay + dy * t - py); };
@@ -4445,7 +4477,7 @@
     DWS.open = 0; DW.style.display = 'block'; dwDraw(); };
   // ---- เข้าเกมไม่ได้: อะไรที่ต้องให้คนกดเอง
   const loginUp = () => { try { if ((GM() && GM().player) || lobbyRaw()) return false; const v = e => e.getClientRects().length > 0 && !e.closest('#ncbot,#ncbot-set'); return [...document.querySelectorAll('input[type=password]')].some(v) || [...document.querySelectorAll('button,a,[role=button]')].some(b => /^(เข้าสู่ระบบ|ล็อกอิน|ลงชื่อเข้าใช้|log ?in|sign in)/i.test((b.textContent || '').trim()) && v(b)); } catch (e) { return false; } };
-  const needUser = () => loginUp() ? 'เกมให้ล็อกอินใหม่' : Date.now() - (S.enterWrong || 0) < 8000 ? 'ตัวละครที่เลือกไว้ไม่ใช่ตัวเดิม' : '';
+  const needUser = () => loginUp() ? 'เกมให้ล็อกอินใหม่' : '';
   const RLK = 'ncbx_rl', rlGet = () => { try { return +sessionStorage.getItem(RLK) || 0; } catch (e) { return 0; } }, RL_MIN = [5, 10, 20, 30];   // เกมยังไม่เปิด: รอ 5, 10, 20 นาที แล้วทุก 30 นาที ไม่เลิก · ครบ 5 ครั้งเรียกคนครั้งเดียว
   // ===== v0.0.9: ขยะ ×1.5 · หลอดราคาวัสดุ · ฟาร์มแมพที่ดรอปของ ×1.5 =====
   // ร้านลุงโกโก้: ชนิดละ 400 ชิ้นแรกต่อวันราคาเต็ม แล้วลด 1% ทุก 50 ชิ้น ต่ำสุด 40% · รายการ ×1.5 = NC.Econ.week() ของเกม
@@ -4545,8 +4577,8 @@
     S.busy = true;
     try {
       if (NET.down) { S.status = netTxt(); return; }
-      const s = readState();
-      if (s.w == null && !s.dead) { S.status = 'ยังไม่เข้าเกม'; if (!S.waitSince) S.waitSince = Date.now(); return; }
+      const s = lobbyRaw() ? { w: null } : readState();   // เห็นปุ่มเข้าเล่น = ยังไม่อยู่ในเกม ไม่ทำอะไรจนกว่าจะเข้า
+      if (s.w == null && !s.dead) { S.status = inLobby() ? 'รอเข้าเกม · กดเข้าเล่นให้' : 'ยังไม่เข้าเกม'; if (!S.waitSince) S.waitSince = Date.now(); return; }
       S.waitSince = 0;
       if (!s.dead) { S.deadFlag = false; S.preDead = false; }
       { const gm = gameMap(); if (!s.dead) { if (s.auto && gm && gm === cfg.farmMap) { if (S.onMap !== gm) { S.onMap = gm; S.onSince = Date.now(); } } else S.onMap = ''; } }   // จับเวลาฟาร์มจริงในแมพนี้
@@ -5598,11 +5630,11 @@
           '<button data-a="farmdef" style="width:100%;margin:10px 0 0;padding:8px;border-radius:10px;border:1px solid ' + (S.defAsk > Date.now() ? '#d9a441' : C.line) + ';background:transparent;color:' + (S.defAsk > Date.now() ? '#ffd27a' : C.dim) + ';font-size:15px;cursor:pointer">' + (S.defAsk > Date.now() ? 'กดอีกครั้งเพื่อยืนยัน · เฉพาะหน้านี้' : '↺ คืนค่าแนะนำของหน้านี้') + '</button>') },
     { id: 'boss', ico: '👑', nm: 'บอสแข่งล่า', fn: () => iso('บอส', () => box('👑', 'เมื่อบอสเกิดในแมพที่ฟาร์ม', '#ffd166', row('ให้บอททำอะไร', selk('bossMode', [['ignore', 'ไม่สนใจ'], ['hunt', 'ล่า'], ['flee', 'หนี']])) +
           (cfg.bossMode === 'hunt' ? row('<span style="color:' + C.dim + '">· ล่าบอสเลเวล <span style="font-size:13px">(ต่ำสุด – สูงสุด · 0 = ไม่จำกัด)</span></span>', '<span style="display:inline-flex;align-items:center;gap:6px">' + inp('bossHuntMin', 50) + '<span style="color:' + C.dim + '">–</span>' + inp('bossHuntLv', 50) + '</span>') + row('<span style="color:' + C.dim + '">· ถ้าตายตอนล่า</span>', selk('huntDie', [['farm', 'กลับแมพเดิมฟาร์มปกติ'], ['retry', 'กลับไปล่าต่อ'], ['flee', 'หนีบอส (พักแมพ)']])) + row('<span style="color:' + C.dim + '">· ไม่รู้ตำแหน่งบอส → เดินสำรวจแมพหา</span>', tog('huntScout')) + (cfg.huntDie === 'flee' ? fleeToH() : '') + (cfg.huntDie === 'retry' ? '<div style="font-size:13.5px;color:#ffb3b3;margin:3px 0 1px;line-height:1.45">⚠ ตายแล้วกลับไปสู้ใหม่ทันที (มีกฎตายซ้ำในหมวด "ความปลอดภัย" คอยหยุด)</div>' : '') : '') +
-          (cfg.bossMode === 'flee' ? row('<span style="color:' + C.dim + '">· หนีเมื่อบอสใกล้กว่า</span>', inp('fleeDist', 64)) + '<div style="font-size:13.5px;color:' + C.dim + ';line-height:1.55;margin:-2px 0 4px">ระยะห่างจากตัวเราถึงบอส · 700 = ราวแดช 2 ครั้งกว่า<br>เลขมาก = หนีเร็วขึ้น · เลขน้อย = รอให้ใกล้ก่อน · ไกลกว่านี้ฟาร์มต่อ</div><div style="display:flex;margin-bottom:4px">' + btnS('flring', '👁 ดูระยะบนจอ (6 วิ)') + '</div>' + fleeToH() : '') +
+          (cfg.bossMode === 'flee' ? row('<span style="color:' + C.dim + '">· หนีเมื่อบอสใกล้กว่า</span>', inp('fleeDist', 64)) + '<div style="font-size:13.5px;color:' + C.dim + ';line-height:1.55;margin:-2px 0 4px">ระยะห่างจากตัวเราถึงบอส · 700 = ราวแดช 2 ครั้งกว่า<br>บอสเล็งเราเมื่อไร หนีทันทีไม่ดูระยะ · ระยะนี้ใช้ตอนบอสยังไม่เล็งเรา</div><div style="display:flex;margin-bottom:4px">' + btnS('flring', '👁 ดูระยะบนจอ (6 วิ)') + '</div>' + fleeToH() : '') +
           row('🗺️ โชว์ตำแหน่งบอสบนมินิแมพ', tog('mmBoss')) +
           '<div style="font-size:14px;color:#ffd166;margin:5px 0 2px;line-height:1.5">👑 ' + bossNextTxt() + (cfg.bossMode === 'flee' ? '<br><span style="color:' + C.dim + '">' + fleeTxt() + '</span>' : '') + '</div>' +
           (cfg.bossMode === 'hunt' ? nt('เดินไปสู้เฉพาะบอสที่เกิดในแมพที่เรายืนอยู่ ไม่ข้ามแมพไปหา', 'ดูแค่เลเวลบอสตามช่วงที่ตั้ง ไม่ได้ดูว่าสู้ไหวไหม') : cfg.bossMode === 'flee' ? nt('หนีเมื่อบอสอยู่ใกล้กว่าที่ตั้งเกิน 2 วิ หรือบอสตีเราแม้ยังไกล', 'หนีตามลำดับ: แมพหนีของฉัน → แมพแนะนำ → อีกฝั่งของแมพเดิม', 'ข้ามแมพที่ไปไม่ได้ มีบอส หรือเพิ่งวาร์ปไม่ติด', 'แมพที่หนีมาจะพักไว้จนบอสหมดเวลา', 'เกมส่งตัวบอสมาให้เห็นในระยะราว 1,400 ตั้งมากกว่านี้ไม่ช่วยให้หนีเร็วขึ้น') : nt('ฟาร์มต่อเหมือนไม่มีบอส · ถ้าเปิดหลบสกิลไว้ก็ยังแดชหลบให้')))) },
-    { id: 'dodge', ico: '🛡', nm: 'หลบสกิลบอส', fn: () => iso('หลบสกิลบอส', () => box('🛡', 'หลบสกิลบอสด้วยแดช (Shift)', '#5db4ff', row('หลบสกิลบอส<br><span style="font-size:12px;color:' + C.dim + ';font-weight:400">บอสง้างท่า → แดชหนีก่อนโดน</span>', tog('bossDodge')) + (cfg.bossDodge ? '<div data-a="bossadv" style="cursor:pointer;margin:4px 0;font-size:14.5px;color:' + C.dim + '">⚙ ขั้นสูง ' + (S.bossAdv ? '▾' : '▸') + '</div>' + (S.bossAdv ? row('<span style="color:' + C.dim + '">· หลบเมื่อบอสห่างไม่เกิน</span>', inp('dodgeRange', 56)) + row('<span style="color:' + C.dim + '">· หลบตีธรรมดาด้วย</span>', tog('dodgeAll')) + row('<span style="color:' + C.dim + '">· โชว์วงระยะหลบตอนสู้บอส</span>', tog('dodgeRing')) + dgNote() + '<div style="display:flex;margin:6px 0 2px">' + btnS('dgcopy', S.dgCopy && Date.now() - S.dgCopy[1] < 4000 ? S.dgCopy[0] : '📋 คัดลอกบันทึกท่าบอส (' + DG.rec.length + ')') + '</div>' : '') + nt('ทำงานเฉพาะตอนบอทรันอยู่ และเฉพาะบอสแข่งล่า', 'แดชออกจากตัวบอสตอนใกล้โดน ยังไม่รู้ขนาดวงของแต่ละท่า จึงอาจแดชเกินจำเป็น', 'แดชมีคูลดาวน์ราว 2–3 วิ หลบไม่ได้ทุกท่า') : ''))) },
+    { id: 'dodge', ico: '🛡', nm: 'หลบสกิลบอส', fn: () => iso('หลบสกิลบอส', () => box('🛡', 'หลบสกิลบอสด้วยแดช (Shift)', '#5db4ff', row('หลบสกิลบอส<br><span style="font-size:12px;color:' + C.dim + ';font-weight:400">บอสง้างท่า → แดชหนีก่อนโดน</span>', tog('bossDodge')) + (cfg.bossDodge ? '<div data-a="bossadv" style="cursor:pointer;margin:4px 0;font-size:14.5px;color:' + C.dim + '">⚙ ขั้นสูง ' + (S.bossAdv ? '▾' : '▸') + '</div>' + (S.bossAdv ? row('<span style="color:' + C.dim + '">· หลบเมื่อบอสห่างไม่เกิน</span>', inp('dodgeRange', 56)) + '<div style="font-size:13px;color:' + C.dim + ';margin:-2px 0 4px;line-height:1.5">ใช้เฉพาะท่าที่เกมไม่บอกขนาด · ท่าที่บอกขนาด บอทหลบตามแนวจริงเอง</div>' + row('<span style="color:' + C.dim + '">· หลบตีธรรมดาด้วย</span>', tog('dodgeAll')) + row('<span style="color:' + C.dim + '">· โชว์วงระยะหลบตอนสู้บอส</span>', tog('dodgeRing')) + dgNote() + '<div style="display:flex;margin:6px 0 2px">' + btnS('dgcopy', S.dgCopy && Date.now() - S.dgCopy[1] < 4000 ? S.dgCopy[0] : '📋 คัดลอกบันทึกท่าบอส (' + DG.rec.length + ')') + '</div>' : '') + nt('ทำงานเฉพาะตอนบอทรันอยู่ และเฉพาะบอสแข่งล่า', 'แดชออกจากตัวบอสตอนใกล้โดน ยังไม่รู้ขนาดวงของแต่ละท่า จึงอาจแดชเกินจำเป็น', 'แดชมีคูลดาวน์ราว 2–3 วิ หลบไม่ได้ทุกท่า') : ''))) },
     { id: 'back', ico: '🏠', nm: 'กลับค่ายเมื่อ', fn: () => iso('กลับค่ายเมื่อ', () => box('🏠', 'กลับค่ายเมื่อ', '#ff8a5c', row('🧪 ยา<span style="color:#ff5a6e">แดง</span>/<span style="color:#4fb3ff">ฟ้า</span> เหลือน้อยกว่า', inp('redMin', 50).replace('data-k="redMin"', 'data-k="redMin" data-k2="blueMin"')) + (+cfg.redMin !== +cfg.blueMin ? '<div style="font-size:14px;color:#ffd27a;margin:-2px 0 2px">ตอนนี้ตั้งไว้ไม่เท่ากัน (แดง ' + cfg.redMin + ' · ฟ้า ' + cfg.blueMin + ') · พิมพ์ใหม่จะใช้ค่าเดียวกันทั้งคู่</div>' : '') + row('<span style="color:#c9a227">🛠 ความทนอาวุธ</span> ต่ำกว่า (%)', inp('repairBelow', 50)) + row('<span style="color:#d9a066">🎒 น้ำหนักกระเป๋า</span> ถึง (%)', inp('weightPct', 50)) +
 (() => { const bad = [['red', 'แดง'], ['blue', 'ฟ้า']].filter(([c]) => potOn(c) && potFloor(c) < +cfg[c + 'Min']); return bad.length ? '<div style="font-size:14px;color:#ffd27a;margin:2px 0 4px">⚠ ' + bad.map(([c, t]) => 'ยา' + t + 'เติมถึงแค่ ' + pTgt(c) + ' → บอทกลับเมื่อเหลือน้อยกว่า ' + potFloor(c) + ' แทน').join('<br>') + '</div>' : ''; })() +
         nt('ยา: ใส่ 1 = กลับตอนหมด · สีที่ปิดไว้ในหน้า 🧪 ไม่นับ', 'ความทนนับทุกชิ้นที่ใส่ ชิ้นไหนต่ำสุดก็กลับ', 'น้ำหนักถึง 85% กลับเสมอ (เกมห้ามฟาร์มที่ 90%)', 'กลับทีเดียวทำครบทุกอย่างที่เปิดไว้ด้านล่าง'))) },
@@ -5876,6 +5908,9 @@
     const foot = '<div title="' + npcTip + '" style="' + nS + '">ⓘ ราคาขายร้าน NPC · เรียงมอนที่ทำเงินมาก→น้อย</div>' + (mk ? '<div title="ตลาดหักภาษี ' + tax + '% แล้ว (มัดจำคืนเมื่อขายได้ ไม่นับ) · อุปกรณ์ราคาตลาดคละออปชัน · ชิ้นที่ไม่ได้ดึงหรือไม่มีขายตอนนี้ นับราคา NPC แทน" style="' + nS + ';margin-top:2px">ⓘ ตลาดหักภาษี ' + tax + '% · ตลาดคือเพดาน ไม่ใช่ยอดที่ขายได้จริง' + (noCur.size ? ' · ' + noCur.size + ' ชิ้นไม่มีขาย/ยังไม่ได้ดึง (นับราคา NPC)' : '') + '</div>' : '');
     return head + junkBlock() + estRow + realNote + npcFull + mkBar + mkSum + DV.mons.map(monBlock).join('') + foot;
   } catch (e) { return ''; } };
+  // v0.0.20: แดง = หยุด · เขียว = ทำงาน · เหลือง = รอเข้าเกม/รอเน็ต (จุดวาดเอง เพราะบางเครื่องเปลี่ยนตัวอักษรจุดเป็นรูปสีเขียว)
+  const stCol = () => S.running || S.busy ? (NET.down || /^(รอเข้าเกม|ยังไม่เข้าเกม)/.test(S.status || '') ? '#ffd27a' : '#8fe3b0') : reTxt() ? '#ffd27a' : '#ff7b7b';
+  const stDot = c => '<i data-dot="1" style="display:inline-block;width:10px;height:10px;border-radius:50%;flex:none;background:' + c + '"></i>';
   const heroHtml = () => { const on = S.running || S.busy; let kpm = null, kE = false; try { const r = kpmInfo(); if (r) { kpm = r.k; kE = !r.ok; } } catch (e) { }
     const mSub = '<div style="font-size:12px;color:' + C.gold + ';white-space:nowrap">กำลังวัด</div>';
     if (S._stTxt !== S.status) { S._stTxt = S.status; S._stAt = Date.now(); } const stSec = Math.round((Date.now() - (S._stAt || Date.now())) / 1000), stNote = on && S.status !== 'กำลังฟาร์ม' && stSec >= 8 ? ' <span style="font-size:13px;font-weight:400;color:' + (stSec >= 60 ? '#ffd27a' : C.dim) + '">' + (stSec >= 60 ? Math.floor(stSec / 60) + ' นาที ' + (stSec % 60) + ' วิ' : stSec + ' วิ') + '</span>' : '';
@@ -5884,7 +5919,7 @@
     const UT = { min: { m: 1, t: 'นาที' }, hr: { m: 60, t: 'ชม.' }, day: { m: 1440, t: 'วัน' } }, RK = UT[cfg.unitK] || UT.min, RM = UT[cfg.unitM] || UT.hr;   // หน่วยแยกรายช่อง: K = ฆ่า · M = เงิน
     const unitLab = (pre, u, R) => pre + '<span data-a="unit" data-u="' + u + '" title="กดเพื่อสลับหน่วย นาที → ชม. → วัน" style="cursor:pointer;border-bottom:1px dotted ' + C.dim + '">' + R.t + '</span>';
     const dp = dropPerH(kpm); S.hasDp = !!dp; const dpTip = dp ? ' · ประมาณ ~' + dp.h.toLocaleString() + '/ชม. = ฆ่า ' + dp.k.toFixed(1) + '/นาที (' + dp.src + ') × ดรอปเฉลี่ย ~' + Math.round(dp.per).toLocaleString() + '/ตัว (จากตารางดรอปของเกม × ราคาขายร้าน NPC เฉลี่ยถ้าขายของดรอปในชั่วโมงหน้าทั้งหมด รวมราคาตกหลังเกินโควตาขายต่อวัน · นับของ ' + DV.n + ' ชิ้น' + (DV.miss ? ' · ขายร้านไม่ได้ ' + DV.miss + ' ชิ้นไม่นับ' : '') + ' · ไม่นับเหรียญ(เซิร์ฟเวอร์ไม่บอกสูตร)/ยา(เกมไม่รับซื้อ)/บอส/ตลาดกลาง)' : '';
-    return '<div style="display:flex;align-items:center;gap:7px;font-size:18px;font-weight:700;margin:2px 0 8px;color:' + (on ? '#8fe3b0' : C.gold) + '"><span style="font-size:13px">' + (on ? '🟢' : '⚪') + '</span><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + (on ? S.status : 'หยุด') + '</span>' + stNote + '</div>' +
+    return '<div style="display:flex;align-items:center;gap:7px;font-size:18px;font-weight:700;margin:2px 0 8px;color:' + stCol() + '">' + stDot(stCol()) + '<span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + (on ? S.status : reTxt() ? 'รอเกมเปิด' : 'หยุด') + '</span>' + stNote + '</div>' +
       '<div style="display:flex;gap:6px;margin-bottom:10px">' + tile('⚔️', kpm != null ? (RK.m === 1 ? kpm.toFixed(1) : Math.round(kpm * RK.m).toLocaleString()) : '-', unitLab('ฆ่า/', 'K', RK), '#fff', 'ฆ่ามอนต่อนาที (วัดจากแมพที่ยืนอยู่ · ขึ้นตั้งแต่ฆ่าได้ตัวแรก) · กดป้ายหน่วยเพื่อสลับ นาที/ชม./วัน' + (kE ? ' · ตอนนี้กำลังวัด (ฆ่าได้ยังน้อย ตัวเลขอาจแกว่ง)' : ''), kE ? mSub : '') +
       tile('💰', dp ? '~' + cmpN(dp.h / 60 * RM.m) + ' <span style="font-size:12px;opacity:.7">' + (S.dropBd ? '▴' : '▾') + '</span>' : '-', unitLab('/', 'M', RM), dp ? '#ffd86b' : '#fff', dp ? 'ประมาณเงินที่ได้จากการขายของร้านต่อชั่วโมง (' + (dp.h).toLocaleString() + '/ชม.' + (RM.m > 60 ? ' · ต่อวัน = ฟาร์มต่อเนื่อง 24 ชม. ไม่หักเวลากลับค่าย/ขายของ จึงสูงกว่าที่ได้จริง' : '') + ')' + ' ในแมพนี้' + ' (กดดูว่ามาจากมอนตัวไหน)' + dpTip + ' · ขายได้จริงตั้งแต่กดเริ่มบอท ' + (S.sold || 0).toLocaleString() + (perH ? ' (เฉลี่ย ' + perH.toLocaleString() + '/ชม.)' : '') : 'ประมาณเงินต่อชั่วโมง · ขึ้นเมื่อยืนฟาร์มในแมพและฆ่ามอนได้ตัวแรก (อยู่ค่ายหรือเปลี่ยนแมพ = ว่าง เหมือนฆ่า/นาทีกับ DPS)', dp && kE ? mSub : '', dp ? 'dropbd' : '') +
       dpsTile() + '</div>'; };
@@ -5923,7 +5958,7 @@
     html =
       '<div data-drag="1" data-head="1" ' + (open ? 'title="ลากเพื่อย้าย"' : peekAttr) + ' style="display:flex;gap:8px;justify-content:space-between;align-items:center;cursor:move;position:sticky;top:-12px;z-index:5;margin:-12px -12px 8px;padding:12px 12px 8px;background:#14182b;border-radius:14px 14px 0 0;' + (root.scrollTop > 4 ? 'box-shadow:0 1px 0 #2c3354,0 4px 10px rgba(0,0,0,.4)' : '') + '">' +
       '<b style="display:flex;align-items:center;gap:7px;font-size:17px;white-space:nowrap;flex:none">' + logoH(open ? 38 : 32) + '<span data-a="news" title="มีอะไรใหม่" style="cursor:pointer;font-size:' + (open ? 14 : 13) + 'px;opacity:.7;border-bottom:1px dotted #9aa3d1">v' + BOT_VER + '</span>' + (newsNew() ? '<span data-a="news" data-newdot="1" title="กดดูว่ารุ่นนี้มีอะไรใหม่" style="cursor:pointer;font-size:12px;font-weight:600;line-height:1.5;padding:0 7px;border-radius:7px;background:#ffd873;color:#2a2008">ใหม่</span>' : '') + '</b>' +
-      (open ? '<span style="flex:1"></span>' : (st => '<span data-hst="1" title="' + String(st).replace(/"/g, '') + '" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;color:' + (S.running || S.busy ? '#8fe3b0' : C.gold) + '">● ' + st + '</span>')((S.running || S.busy) ? S.status : reTxt() ? 'รอเกมเปิด' : 'หยุด')) +
+      (open ? '<span style="flex:1"></span>' : (st => '<span data-hst="1" title="' + String(st).replace(/"/g, '') + '" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;color:' + stCol() + '">' + stDot(stCol()) + ' ' + st + '</span>')((S.running || S.busy) ? S.status : reTxt() ? 'รอเกมเปิด' : 'หยุด')) +
       '<span style="display:flex;align-items:center;gap:6px;flex:none;white-space:nowrap">' + (open ? '' : (g => '<span data-a="gostat" title="เงินสดตอนนี้ · กดดูมูลค่าไอดีที่ ⚙ › สถิติ" style="background:#2e2a16;color:#ffd76a;padding:3px 9px;border-radius:9px;font-size:15px;cursor:pointer">💰 ' + (g != null && isFinite(g) ? (+g).toLocaleString() : '–') + '</span>')(readState().gold)) + '<button data-a="toggle" title="' + (open ? 'ย่อ' : 'กาง') + '" style="background:' + C.box + ';color:#e8eaf6;border:0;border-radius:6px;padding:1px 8px;cursor:pointer">' + (open ? '▴' : '▾') + '</button></span>' + '</div>' + strip + noteBar(open) +   /* v1.48.193: ตอนย่อ แยก 2 บรรทัด (ชื่อ+เงิน / เวอร์ชัน+IP+สถานะ) กันเงินหลักล้านทับป้าย IP */
       (open ? '<div style="display:flex;gap:6px;margin-bottom:10px"><button data-a="runhome" title="' + (S.running ? 'หยุดบอท แล้ววาร์ปกลับบ้าน (ค่าย)' : 'วาร์ปกลับบ้าน (ค่าย)') + '" style="flex:none;width:46px;padding:0;border-radius:11px;border:0;background:#2c3354;color:#fff;font-size:20px;cursor:pointer">🏠</button><button data-a="rununcle" title="' + (S.running ? 'หยุดบอท แล้วเดินไปหาลุงโกโก้ (ร้านค้าในค่าย)' : 'เดินไปหาลุงโกโก้ (ร้านค้าในค่าย)') + '" style="flex:none;width:46px;padding:0;border-radius:11px;border:1px solid #3a4475;background:#2c3354 url(assets/kui/shop_coco.jpg) 40% 41%/260% auto no-repeat;color:#fff;font-size:20px;cursor:pointer">&nbsp;</button><button data-a="run" style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;padding:11px 4px;border-radius:11px;border:0;background:' + (S.running ? '#c9534f' : '#3fbf86') + ';color:#fff;font-weight:700;font-size:17px;cursor:pointer">' + (S.running ? '■ หยุด <span data-f="runT" style="font-weight:400;opacity:.85;font-size:15px">· ' + hms(Date.now() - (S.runAt || Date.now())) + '</span>' : '▶  เริ่มบอท' + (S.lastRun ? '<br><span style="font-weight:400;opacity:.75;font-size:13px">รอบก่อน ' + hms(S.lastRun) + '</span>' : '')) + '</button><button data-a="darkgo" title="จอดำ · เห็นแค่ตัวเลข" style="flex:none;width:46px;padding:0;border-radius:11px;border:0;background:#2c3354;color:#fff;font-size:20px;cursor:pointer">🌙</button><button data-a="setop" title="ตั้งค่า · สถิติ · Log (เปิด/ปิดแผงข้างๆ)" style="flex:none;width:46px;padding:0;border-radius:11px;border:0;background:' + (S.setOpen ? C.blue : '#2c3354') + ';color:' + (S.setOpen ? '#0b1030' : '#fff') + ';font-size:20px;cursor:pointer">⚙</button></div>' + (S.newVer ? '<div style="margin:8px 0 0;padding:9px 11px;border-radius:11px;background:#1f3a2e;border:1px solid #3fbf86;color:#d6f5e6;font-size:15px;display:flex;align-items:center;gap:8px"><span style="font-size:18px">🆕</span><span style="flex:1"><b>มีบอทเวอร์ชันใหม่ v' + S.newVer + '</b><br><span style="font-size:13px;opacity:.8">' + (S.botUpdWant ? 'รอกลับค่ายก่อน แล้วรีเฟรช…' : S.running ? (cfg.autoBotUpdate ? (updMin() ? 'จะอัปเดตเองใน ' + updMin() + ' นาที หรือตอนกลับค่าย · กดเพื่อทำเลย' : 'กำลังจะกลับค่ายไปอัปเดต') : 'กดแล้วจะกลับค่ายก่อน แล้วรีเฟรชและเริ่มต่อให้') : 'กดแล้วหน้าเกมจะรีเฟรช') + '</span></span><button data-a="botupd" style="flex:none;padding:6px 12px;border-radius:9px;border:0;background:#3fbf86;color:#08210f;font-weight:700;font-size:15px;cursor:pointer">' + (S.botUpdWant ? 'ยกเลิก' : 'อัปเดต') + '</button></div>' : '') + (S.running && S.waitSince ? '<div style="margin:8px 0 0;padding:9px 11px;border-radius:11px;background:#1d2a4d;border:1px solid #3c5aa8;color:#cfe0ff;font-size:15px;display:flex;align-items:center;gap:8px"><span style="font-size:18px">⏳</span><span style="flex:1"><b>รอเข้าเกม…</b> บอทจะเริ่มทำงานเมื่อเข้าเกมแล้ว</span><span style="color:#8fa6d8">รอมา ' + hms(Date.now() - S.waitSince) + '</span></div>' : '') +
         '<div style="background:' + C.box + ';border-radius:12px;padding:11px 12px;margin-bottom:10px">' +
@@ -6110,7 +6145,7 @@
       S.abort = false; S.busy = true; S.status = 'ไปแมพที่เลือก'; log('🗺️ ไป ' + (cfg.farmName || cfg.farmMap)); ui(); try { let ok = await warp(cfg.farmMap); if (!ok && cfg.walkMaps) { const r = await travel(cfg.farmMap); ok = r === true; if (ok) { await autoCfg(true); await ensureAuto(); } } else if (!ok) log('ไปแมพนี้เลย: วาร์ปไม่ได้ (เปิด "เดินไปเมื่อวาร์ปไม่ได้" ถ้าต้องการให้เดิน)'); } catch (er) { if (!(er && er.message === 'STOP')) log('ผิดพลาด: ' + (er && er.message)); } finally { S.busy = false; ui(); } return; }
     if (a === 'botupd') { if (S.botUpdWant) { S.botUpdWant = false; ui(); return; } if (!S.newVer) return; if (S.running) { S.botUpdWant = true; S.botUpdTry = 0; log('🆕 อัปเดตบอท: จะกลับค่ายก่อนแล้วรีเฟรช'); ui(); } else { S.botUpdTry = Date.now(); botReload(); } return; }
     if (a === 'runhome') {   // หยุดบอท (ถ้าทำงานอยู่) + วาร์ปกลับบ้าน (ค่าย) · ปุ่มเริ่ม/หยุดเดิมไม่เปลี่ยน
-      if (S.homeBusy) return; S.homeBusy = true;
+      if (S.homeBusy) return; S.homeBusy = true; titleClear();
       try { log('กดปุ่ม: ' + (S.running ? 'หยุดบอท + ' : '') + 'วาร์ปกลับบ้าน');
         if (S.running) { S.running = false; S.status = 'หยุด'; if (S.runAt) S.lastRun = Date.now() - S.runAt; log('หยุดบอท (รันไป ' + hms(S.lastRun) + ' · ตาย ' + (S.runDeaths || 0) + ' ครั้ง)'); S.abort = true; if (S.st) { const v = curVals(); S.st.stop = v; } }
         ui(); const t0 = Date.now(); await new Promise(r => setTimeout(r, 800)); while (S.busy && Date.now() - t0 < 8000) await new Promise(r => setTimeout(r, 200));
@@ -6128,7 +6163,7 @@
       finally { S.busy = false; S.homeBusy = false; S.status = 'หยุด'; ui(); }
       return; }
     if (a === 'rununcle') {   // v1.47.236: หยุดบอท (ถ้าทำงานอยู่) + กลับค่าย (ถ้าอยู่แมพอื่น) + เดินไปหาลุงโกโก้ แล้วเปิดร้านค้าค้างไว้ · ใช้ปุ่ม "พาเดินไปหาลุงโกโก้" ของเกมเอง (ตัวเดียวกับตอนขายของ)
-      if (S.homeBusy) return; S.homeBusy = true;
+      if (S.homeBusy) return; S.homeBusy = true; titleClear();
       try { log('กดปุ่ม: ' + (S.running ? 'หยุดบอท + ' : '') + 'เดินไปหาลุงโกโก้');
         if (S.running) { S.running = false; S.status = 'หยุด'; if (S.runAt) S.lastRun = Date.now() - S.runAt; log('หยุดบอท (รันไป ' + hms(S.lastRun) + ' · ตาย ' + (S.runDeaths || 0) + ' ครั้ง)'); S.abort = true; if (S.st) { const v = curVals(); S.st.stop = v; } }
         ui(); const t0 = Date.now(); await new Promise(r => setTimeout(r, 800)); while (S.busy && Date.now() - t0 < 8000) await new Promise(r => setTimeout(r, 200));
@@ -6149,7 +6184,7 @@
     if (a === 'run') {
       try { syncChar(); } catch (e) {}
       if (Date.now() - (S.runClickAt || 0) < 700) return;   // กันกดซ้ำเร็วๆ แล้วสลับเริ่ม/หยุดกลับไปมา
-      S.runClickAt = Date.now(); log('กดปุ่ม: ' + (S.running ? 'หยุด' : 'เริ่ม') + 'บอท');
+      S.runClickAt = Date.now(); titleClear(); log('กดปุ่ม: ' + (S.running ? 'หยุด' : 'เริ่ม') + 'บอท');
       S.running = !S.running; S.status = S.running ? 'เริ่มทำงาน' : 'หยุด'; if (S.running) { S.runAt = Date.now(); S.runDeaths = 0; S.lastRun = 0; } else if (S.runAt) S.lastRun = Date.now() - S.runAt; log(S.running ? 'เริ่มบอท' : 'หยุดบอท (รันไป ' + hms(S.lastRun) + ' · ตาย ' + (S.runDeaths || 0) + ' ครั้ง)');
       if (!S.running) { S.abort = true; if (S.st) { const v = curVals(); S.st.stop = v; } try { bossBackNow(); } catch (e) { } ui(); return; }   // ถ้างานเดิมยังค้างแล้วเขียนค่าทับ ตัวเช็ก 10 วิ (ตอนหยุด) คืนให้อีกรอบ
       if (!S.st || (S.st.ck && charKey() && S.st.ck !== charKey())) stReset(); else { const v = curVals(); if (v && S.st.stop && S.st.g0 != null) { S.st.off.g += v.g - S.st.stop.g; S.st.off.e += v.e - S.st.stop.e; S.st.off.j += v.j - S.st.stop.j; } S.st.last = Date.now(); }
@@ -6161,7 +6196,7 @@
       if (S.running) {
         S.busy = true;
         try {
-          { const rd = () => { const q = readState(); return q.w != null || q.dead; };   // ยังไม่เข้าเกม (หน้าเลือกตัวละคร/กำลังโหลด) → รอก่อน ไม่ทำขั้นตอนเริ่มต้นจากข้อมูลตัวละครจำลอง
+          { const rd = () => { if (lobbyRaw()) { LOBBY_ON = true; return false; } const q = readState(); return q.w != null || q.dead; };   // ยังไม่เข้าเกม (หน้าเลือกตัวละคร/กำลังโหลด) → รอก่อน ไม่ทำขั้นตอนเริ่มต้นจากข้อมูลตัวละครจำลอง
             if (!rd()) { log('เริ่มบอท: ยังไม่เข้าเกม → รอเข้าเกมก่อนค่อยเริ่ม'); S.status = 'รอเข้าเกม…'; S.enterForce = true; S.enterN = 0; S.enterTry = 0; ui(); const t0 = Date.now(); S.waitSince = t0; ui(); while (S.running && !S.abort && !rd() && Date.now() - t0 < 600000) await sleep(1000);
               S.enterForce = false;   // จบการรอ (เข้าเกมแล้ว/กดหยุด/หมดเวลา) → เลิกกดเข้าเล่นให้
               if (!S.running || S.abort) { S.busy = false; ui(); return; }
@@ -6265,6 +6300,7 @@
     if (!S.alertIv) { let n = 0; document.title = '⚠ ' + msg; S.alertIv = setInterval(() => { document.title = ++n % 2 ? '⚠ ' + S.alertMsg : '🔔 NightCamp BOT'; }, 1000); }
     if (sound !== false) beep(3);
   };
+  const titleClear = () => { if (S.alertIv) clearInterval(S.alertIv); S.alertIv = 0; S.alertMsg = ''; document.title = TITLE0; };   // v0.0.20: กดเริ่ม/หยุดเอง = รับรู้แล้ว ล้างคำเตือนบนชื่อแท็บ
   const alertAck = () => { if (!S.alertIv) return; clearInterval(S.alertIv); S.alertIv = 0; document.title = S.running || !S.alertMsg ? TITLE0 : '⚠ ' + S.alertMsg; };
   // หน้าต่างยืนยันตัวของเกม: แค่รู้ว่าขึ้นอยู่ เพื่อเปิดภาพ + เรียกเจ้าของมากดเอง (ไม่อ่านโจทย์ ไม่กด ไม่ตอบแทน)
   const VF_SEL = ['verify', 'captcha', 'botcheck'].map(k => '[id*="' + k + '" i],[class*="' + k + '" i]').join(',') + ',iframe[src*="captcha" i],iframe[src*="turnstile" i]';
@@ -6458,6 +6494,7 @@
   setInterval(() => { try { if (S.running) aheadTick(); } catch (e) { } }, 5000);
   // ---- มีอะไรใหม่
   const NEWS = [
+    ['0.0.20', '31 ธ.ค. 2026', ['หลุดมาหน้าเลือกตัวละครตอนบอทรัน หรือกดเริ่มที่หน้านั้น กดเข้าเล่นให้เลย', 'บอสเล็งเราเมื่อไรหนีทันที และหลบตามขนาดท่าจริงของบอสแต่ละตัว', 'สีสถานะ แดง = หยุด เขียว = ทำงาน เหลือง = รอเข้าเกม', 'คำเตือนเก่าบนชื่อแท็บหายเมื่อกดเริ่มหรือหยุด', 'จดจำนวนคนแต่ละแชนแนลลง Log ยังไม่ย้ายให้']],
     ['0.0.19', '31 ธ.ค. 2026', ['บอทเริ่มต่อเองหลังอัปเดต ย่อแผงให้เลย ไม่บังจอ', 'หน้ามีอะไรใหม่ไม่เด้งแล้ว มีป้าย ใหม่ ตรงเลขเวอร์ชัน กดอ่านเมื่อไรก็ได้']],
     ['0.0.18', '31 ธ.ค. 2026', ['🌙 จอดำใหม่ เลขใหญ่เป็นจำนวนที่ฆ่า ปกติสีเทา มีปัญหาถึงเป็นสีส้ม', 'บอกว่าตีล่าสุดเมื่อไร เก็บของได้เท่าไร ยาอยู่ได้อีกกี่นาที และใกล้กลับค่ายเพราะอะไร', 'จอดำแล้วไม่ได้ตีเกิน 2 นาที สลับเป็นภาพต่ำ 30 FPS ให้เอง ยังไม่หายค่อยร้องเตือน', 'ย่อหรือขยายหน้าต่างตอนจอดำ ไม่ร้องเตือนผิดแล้ว']],
     ['0.0.17', '31 ธ.ค. 2026', ['💰 ของที่ขายตลาดได้ราคา เก็บจนคลังใกล้เต็ม ไม่จำกัด 20 ชิ้นแล้ว', '🧣 ผ้าคลุมเลือก "ธรรมดาขึ้นไป" ได้เสมอ และตั้งกลับเป็นเก็บทุกชิ้นให้', '🌙 จอดำเทียบความเร็วฟาร์มให้เองหลังเปิด 3 นาที']],
@@ -6486,7 +6523,7 @@
     NWE.style.display = 'block'; NWE.scrollTop = 0; newsPlace(); newsSeen(); root._last = null; ui(); };
   {
     window.addEventListener('storage', e => { if (e.key === NEWS_KEY) { root._last = null; ui(); } }); }
-  window.__ncBot = { LT, ltTick, lt10, dkIdle, dkInfo, dxSnap, midSigs, popCheck, valRoom, keepPass2: keepPass, LG, lgAdd, lgCat, lgChar, logText, setDiff, setTry, setBak, pSize, pTgt, pInfo, pLock, pHit, pqTick, pqGet, PQ, PLK, KV, kvTick, DX, dxTick, dkSus, jnSum, jnNone, jnHr, junkList, junkH, dyChart, darkCard: () => dkCard(), DY, dyGet, dySum, dyKey, dySave, stKeep, valReady, valSig, valDue, statBody, mkCands, mkOdds, mkComp, mkMeta, mSold, mkGate, mkOpenNote, updMin, botUpdGo, capped, jnGo, jnLow, jnEst, coinPer, JNx: JN, jnPlan, mtWeek, mpJunk, fixKeep, fltRule, noSell, iconOf, judge, MV, mvCalc, mvFetch, mvOf, CH, markOf, botWhy, reviewList, reviewRun, soldList, fltImport, noteBar, reTxt, wkLast, mkPrice, mkRef, cfgDef: DEF, wkInfo, wkTxt, salePct, saleCap, BB, dList, dwOpen, loginUp, needUser, netGap, matCtx, JN, jnScan, jnRank, jnShould, mtLeft, mtCap, mtPct, mwOpen, NET, netTick, nReload, canGo, fleeOrder, fleeNextTxt, potWhyRaw, potFloor, buyPots, doSell, retWhy2: retWhy, FL, fleeWatch, fleeWhy, fleeTxt, fleeMaps, fleeSpot, BM: bossMapSet, tick, tabBody, openPlanner, planPull, aheadTick, freeResetPass, laneGift, newsOpen, applyPlan, PDget: () => PD, recalc, stReal, atkSig, scoreMaps, rankCtx, recBox, mpOpen, ST, ML, mailTick, retWhy, DK, ID, verifyUp, darkEnter, darkExit, idleStep, deadMove, autoCfg, acApply, setEncode, setApply, setDecode, BOSS, DG, DGR, dgRingEnsure, PC, WD: wdState, stageWarp, logGet: () => S.log, logAdd: log, FAST, dbgOn: () => (DBGX = {}), dbgGet: () => DBGX, planCompare, leafPaths, selfTest, freeResetPass, planPhases, pickBar, planBuilds, pathLv, aoeCap, resetCheck, evalCtx: (...a) => DPS.evalCtx(...a), skBest, planRun, planPath, planScore, planMids, baseWeapons, skAuto, shopWin, buyPots, mkPass, mkPlan, sellMatsDirect, mktBuyPass, wearSetPass, ownLive, mktBuyOne, sellSeeds, matPut, matTake, bkkDay, pickAllMobs, sellKits, MS, measSum, DPS, elOf, myAtk, scanAllMaps, readVitals, mapSwitch, recMaps, fltVerdict, fltKeep, fltCount, travel, stReset, stSample, parseXp, cfg, S, tick, warp, campCycle, readState, here, doSell, doBrew, doRepair, readDur, autoEquip, keepPass, valScan, gearPlan, mktScan, huntCheck, applyLowPower };
+  window.__ncBot = { CHN, chParse, chRead, dgAreas, lobbyRaw, inLobby, titleClear, LT, ltTick, lt10, dkIdle, dkInfo, dxSnap, midSigs, popCheck, valRoom, keepPass2: keepPass, LG, lgAdd, lgCat, lgChar, logText, setDiff, setTry, setBak, pSize, pTgt, pInfo, pLock, pHit, pqTick, pqGet, PQ, PLK, KV, kvTick, DX, dxTick, dkSus, jnSum, jnNone, jnHr, junkList, junkH, dyChart, darkCard: () => dkCard(), DY, dyGet, dySum, dyKey, dySave, stKeep, valReady, valSig, valDue, statBody, mkCands, mkOdds, mkComp, mkMeta, mSold, mkGate, mkOpenNote, updMin, botUpdGo, capped, jnGo, jnLow, jnEst, coinPer, JNx: JN, jnPlan, mtWeek, mpJunk, fixKeep, fltRule, noSell, iconOf, judge, MV, mvCalc, mvFetch, mvOf, CH, markOf, botWhy, reviewList, reviewRun, soldList, fltImport, noteBar, reTxt, wkLast, mkPrice, mkRef, cfgDef: DEF, wkInfo, wkTxt, salePct, saleCap, BB, dList, dwOpen, loginUp, needUser, netGap, matCtx, JN, jnScan, jnRank, jnShould, mtLeft, mtCap, mtPct, mwOpen, NET, netTick, nReload, canGo, fleeOrder, fleeNextTxt, potWhyRaw, potFloor, buyPots, doSell, retWhy2: retWhy, FL, fleeWatch, fleeWhy, fleeTxt, fleeMaps, fleeSpot, BM: bossMapSet, tick, tabBody, openPlanner, planPull, aheadTick, freeResetPass, laneGift, newsOpen, applyPlan, PDget: () => PD, recalc, stReal, atkSig, scoreMaps, rankCtx, recBox, mpOpen, ST, ML, mailTick, retWhy, DK, ID, verifyUp, darkEnter, darkExit, idleStep, deadMove, autoCfg, acApply, setEncode, setApply, setDecode, BOSS, DG, DGR, dgRingEnsure, PC, WD: wdState, stageWarp, logGet: () => S.log, logAdd: log, FAST, dbgOn: () => (DBGX = {}), dbgGet: () => DBGX, planCompare, leafPaths, selfTest, freeResetPass, planPhases, pickBar, planBuilds, pathLv, aoeCap, resetCheck, evalCtx: (...a) => DPS.evalCtx(...a), skBest, planRun, planPath, planScore, planMids, baseWeapons, skAuto, shopWin, buyPots, mkPass, mkPlan, sellMatsDirect, mktBuyPass, wearSetPass, ownLive, mktBuyOne, sellSeeds, matPut, matTake, bkkDay, pickAllMobs, sellKits, MS, measSum, DPS, elOf, myAtk, scanAllMaps, readVitals, mapSwitch, recMaps, fltVerdict, fltKeep, fltCount, travel, stReset, stSample, parseXp, cfg, S, tick, warp, campCycle, readState, here, doSell, doBrew, doRepair, readDur, autoEquip, keepPass, valScan, gearPlan, mktScan, huntCheck, applyLowPower };
   { const dT = setInterval(() => { if (!(window.NC && NC.MAPS && GM())) return; clearInterval(dT); const ml = cfg.mapList || [];   // รายชื่อแมพที่โหลดไว้ก่อนเวอร์ชันนี้ไม่มีชั้นดัน → เติมให้เองไม่ต้องกดโหลดใหม่
       if (cfg.mapListD !== 4) { const L = buildMapList(); if (L) { cfg.mapList = L; cfg.mapListD = 4; save(); log('อัปเดตรายชื่อแมพจากข้อมูลเกม: ' + L.length + ' แมพ (ชั้นดัน/เหมือง ' + L.filter(x => x.d).length + ' ชั้น)'); ui(); }
         else if (ml.length && cfg.mapListD !== 2) { cfg.mapList = withDungeons(ml); cfg.mapListD = 2; save(); ui(); } } }, 2000); setTimeout(() => clearInterval(dT), 120000); }
@@ -6523,7 +6560,7 @@
         clearInterval(iv); S.resumeDone = true; log('▶ เข้าเกมแล้ว → เริ่มบอทต่อ (บอทรันอยู่ก่อนเกมรีโหลด)');
         const fake = document.createElement('button'); fake.setAttribute('data-a', 'run'); onClick({ type: 'click', target: fake });
       } catch (e) { } }, 1000); } }
-  // v1.48.153: อยู่หน้าเลือกตัวละคร (บอทรันอยู่/รอเริ่มต่อหลังรีเฟรช) → กดปุ่ม "เข้าเล่น" ให้ เฉพาะเมื่อตัวละครที่เลือกค้างอยู่ (ชื่อในแผงขวา) ตรงกับตัวที่บอทจำไว้ · ไม่ล็อกอิน/ไม่พิมพ์อะไร · ลองซ้ำห่าง 15 วิ สูงสุด 6 ครั้งต่อการโหลดหน้า · ปิดด้วย cfg.autoEnter = false
+  // v1.48.153: อยู่หน้าเลือกตัวละคร (บอทรันอยู่/รอเริ่มต่อหลังรีเฟรช) → กดปุ่ม "เข้าเล่น" ให้ · ไม่ล็อกอิน/ไม่พิมพ์อะไร · ลองซ้ำห่าง 15 วิ สูงสุด 6 ครั้งต่อการโหลดหน้า · ปิดด้วย cfg.autoEnter = false
   setInterval(() => { try {
     if (!S.enterForce && (cfg.autoEnter === false || !(S.running || S.resumeDone === false))) return;
     const lb = S.enterForce ? lobbyRaw() : inLobby(), os = (() => { try { return NC.Online.getState() || {}; } catch (e) { return {}; } })();   // กดเริ่มเองที่หน้าเลือกตัว (enterForce) → ไม่รอ 20 วิ
@@ -6531,14 +6568,13 @@
     const st = readState(); if (!lb && GM() && GM().player && st && st.w != null) { S.enterForce = false; return; }   // เข้าเกมแล้ว
     if (lb && !S._lobbyLog) { S._lobbyLog = Date.now(); log('🚪 อยู่หน้าเลือกตัวละคร (เกมหลุด/ถูกเตะ · สถานะเกม ' + (os.status || '-') + ')' + (S.running ? ' → รอกดเข้าเล่นให้' : '')); }
     if (Date.now() - (S.enterTry || 0) < 15000 || (S.enterN || 0) >= 6) return;
-    const nm = (cfg.charName || '').trim(); if (!nm && !S.enterForce) return;   // enterForce = ผู้ใช้กด "เริ่มบอท" เองที่หน้าเลือกตัวละคร → กดเข้าเล่นตัวที่เลือกอยู่ (ไม่เช็กชื่อ)
+    // v0.0.20: เกมเลือกตัวเดิมค้างไว้ให้อยู่แล้ว → กดเข้าเล่นเลย ไม่เช็กชื่อ
+    //   // enterForce = ผู้ใช้กด "เริ่มบอท" เองที่หน้าเลือกตัวละคร → กดเข้าเล่นตัวที่เลือกอยู่ (ไม่เช็กชื่อ)
     const vis = e => e && e.getClientRects().length;
     let b = btn(document, /^เข้าเล่น$/); if (b && !vis(b)) b = null;
     if (!b) { const el = [...document.querySelectorAll('div,span,a')].find(x => !x.children.length && (x.textContent || '').trim() === 'เข้าเล่น' && vis(x)); if (el) b = el.closest('button,[role=button],a') || el; }
     if (!b) return;
-    const sel = [...document.querySelectorAll('div,span,b,h1,h2,h3')].find(x => !x.children.length && (x.textContent || '').trim() === nm && vis(x) && x.getBoundingClientRect().left > innerWidth * 0.55 && !x.closest('#ncbot,#ncbot-side'));   // ชื่อตัวละครที่เลือกอยู่ (แผงด้านขวา)
-    if (!sel && !S.enterForce) { S.enterWrong = Date.now(); if (!S.enterSkipLog || Date.now() - S.enterSkipLog > 120000) { S.enterSkipLog = Date.now(); log('🎮 หน้าเลือกตัวละคร: ตัวที่เลือกค้างอยู่ไม่ใช่ ' + nm + ' → ไม่กดเข้าเล่นให้ (เลือกตัวเองแล้วกดเข้าเล่น)'); } return; }
-    S.enterTry = Date.now(); S.enterN = (S.enterN || 0) + 1; log('🎮 หน้าเลือกตัวละคร: กดเข้าเล่น (' + (nm || 'ตัวที่เลือกอยู่') + ') ครั้งที่ ' + S.enterN + (S.enterForce ? ' · ตามที่กดเริ่มบอท' : '')); fire(b);
+    S.enterTry = Date.now(); S.enterN = (S.enterN || 0) + 1; log('🎮 หน้าเลือกตัวละคร: กดเข้าเล่น ครั้งที่ ' + S.enterN + (S.enterForce ? ' · ตามที่กดเริ่มบอท' : '')); fire(b);
   } catch (e) { } }, 2000);
   // v1.48.154: ตรวจบอทเวอร์ชันใหม่ในโฟลเดอร์ (ผ่าน bridge.js ↔ bg.js) → ขึ้นแจ้งที่แดชบอร์ด · เปิด autoBotUpdate = กลับค่ายก่อนแล้วโหลดส่วนขยายใหม่+รีเฟรชหน้า (บอทเริ่มต่อเองด้วยระบบเริ่มต่อ)
   const verCmp = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 4; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
