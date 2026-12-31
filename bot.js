@@ -27,7 +27,7 @@
   // ===== กันพังลามแบบโดมิโน: ส่วนไหนของแผงพัง → ขึ้นแค่กล่องเตือนตรงนั้น ส่วนอื่นและตัวบอทยังทำงานต่อ =====
   const ISO_ERR = {};
   const newsNew = () => { try { return localStorage.getItem('ncbx_news') !== BOT_VER; } catch (e) { return false; } };   // ยังไม่ได้เปิดอ่านของรุ่นนี้
-  const BOT_VER = '0.0.21';   // ต้องตรงกับ manifest.json (แสดงที่หัวแผง)
+  const BOT_VER = '0.0.22';   // ต้องตรงกับ manifest.json (แสดงที่หัวแผง)
   const iso = (name, fn) => { try { const r = fn(); return r == null ? '' : r; } catch (e) {
     const now = Date.now(), msg = (e && e.message) || String(e);
     if (!ISO_ERR[name] || now - ISO_ERR[name].t > 60000) { ISO_ERR[name] = { t: now, msg }; try { console.warn('[NightCamp BOT] ' + name + ':', e); } catch (x) { } }
@@ -476,7 +476,7 @@
       const gc = () => { try { return potN(color); } catch (e) { return getCount(); } }, g0 = gc();   // นับจากข้อมูลตัวละครตรงๆ (ไม่พึ่งแถบยา ซึ่งอ่านเป็น 0 ได้ตอนเพิ่งเกิด)
       let r = false; try { r = B.brew(GM(), rid, n); } catch (e) { log('ต้มยาตรง: error ' + (e && e.message)); return 'ui'; }
       if (r && typeof r.then === 'function') { try { r = await r; } catch (e) { log('ต้มยาตรง: error ' + (e && e.message)); return 'ui'; } }
-      const okC = await waitFor(() => gc() !== g0, 6000, 100);
+      const okC = await waitFor(() => gc() !== g0, r === false ? 1200 : 6000, 100);   // เกมตอบว่าไม่สำเร็จทันที → ไม่รอ 6 วิ
       if (!okC) { log('ต้มยาตรง: สั่ง ' + rid + ' ×' + n + ' แล้วยาไม่เพิ่ม (คืนค่า ' + String(r) + ' · ยา ' + g0 + ' → ' + gc() + ' · เหรียญ ' + GM().player.coins + ')'); return 'ui'; }
       await sleep(100);
     }
@@ -485,6 +485,13 @@
   // ต้มคุ้มไหม = ค่าต้ม + ราคาขายวัสดุที่ใช้ < ราคาซื้อยา · เกมไม่บอกวัสดุที่ใช้ = null (ใช้ตัวเลข "ประหยัด" ของเกมแทน)
   const brewWorth = (P, th, size, per) => { try { if (!S.brewLog) { S.brewLog = 1; log('ต้มยา: ข้อมูลสูตรจากเกม ' + scal(P, 20)); } const p = GM().player, q = potDef(th, size), M = P.mats || P.use || P.take || P.need, c = [P.coins, P.cost, P.gold].find(v => typeof v === 'number'); if (!q || !(q.price > 0) || !M || typeof M !== 'object' || c == null) return null; let v = 0, n = 0;
       for (const e of Array.isArray(M) ? M : Object.entries(M)) { const id = Array.isArray(e) ? e[0] : e && (e.id || e.mat), k = +(Array.isArray(e) ? e[1] : e && (e.n || e.count)); if (!NC.MATERIALS[id] || !(k > 0)) return null; v += k * (+NC.Econ.priceOf(id, p) || 0); n++; } if (!n) return null; return q.price * per - c - v; } catch (e) { return null; } };
+  // v0.0.22: ไม่ยืนรอพ้นการต่อสู้ · ลองต้มตามจังหวะ (เข้าค่าย → หลังซ่อม → ก่อนขายวัสดุ → ก่อนซื้อยา) ครั้งแรกที่พ้นการต่อสู้แล้วค่อยต้ม · S.brewWant = รอบนี้ยังต้องต้ม
+  const calm = () => { const CG = window.NC && NC.CraftGo; if (!CG || !CG.state) return true; try { const st = CG.state(GM()); return !st || !!st.ok || st.code !== 'fight'; } catch (e) { return true; } };
+  const brewTry = async () => { if (!S.brewWant || !calm()) return false; S.brewWant = 0; await spend(doBrew, 'pot'); return true; };
+  // วัสดุที่สูตรจะใช้รอบนี้ (ถามจากเกม) → ไม่ขาย/ไม่ฝาก จนกว่าจะต้มเสร็จ
+  let BHC = { t: 0, H: null };
+  const brewHold = () => { const H = new Set(); if (!S.brewWant || !cfg.brew) return H; if (BHC.H && Date.now() - BHC.t < 1500) return BHC.H; BHC = { t: Date.now(), H }; try { const Bq = NC.Brew, p = GM().player; for (const k of ['red', 'blue']) { if (!potOn(k)) continue; const need = pTgt(k) - potN(k); if (!(need > 0)) continue; const z = { 'เล็ก': 's', 'กลาง': 'm', 'ใหญ่': 'l' }[potSz(k)] || potSz(k), rid = k + (z && z !== 's' ? '_' + z : ''), Rr = (Bq.RECIPES || []).find(x => x.id === rid); if (!Rr) continue;
+        const per = (Bq.batchOf ? Bq.batchOf(Rr) : Bq.BATCH) || 10; let n = Math.max(1, Math.floor(need / per)), P = Bq.plan(p, rid, n); while (n > 1 && !(P && P.ok)) P = Bq.plan(p, rid, --n); if (!P || !P.ok) continue; const M = P.mats || P.use || P.take || P.need; if (!M || typeof M !== 'object') continue; for (const e of Array.isArray(M) ? M : Object.entries(M)) { const id = Array.isArray(e) ? e[0] : e && (e.id || e.mat); if (id && NC.MATERIALS[id]) H.add(id); } } } catch (e) { } return H; };
   const doBrew = async () => {
     if (!cfg.brew) return;
     let s0 = readState();
@@ -1343,7 +1350,9 @@
     const tb = btn(w, /^ซื้อ$/); if (tb) { fire(tb); await waitFor(() => w.querySelector('button[data-cart]'), 1500, 60); } return w; };
   const cartBuy = async (c, key, size, n) => { const nm = 'ยา' + c + size;
     for (let t = 1; t <= 3; t++) { if (PB.used || t > 1 || !PB.w || !PB.w.isConnected || !PB.w.getClientRects().length) { PB.w = await potShop(); PB.used = 0; } const w = PB.w; if (!w) { log('ซื้อยา: เปิดร้านไม่ได้ (ครั้งที่ ' + t + '/3)'); continue; }
-      const row = shopRow(w, c, size), add = row && row.querySelector('button[data-cart]'); if (!add) { log('ซื้อยา: ไม่เจอ' + nm + 'ในร้าน'); return 0; }
+      let row = null, add = null; { const get = () => { row = shopRow(w, c, size); add = row && row.querySelector('button[data-cart]'); return add; }, t9 = Date.now(); let ok = 0; if (!get()) await waitFor(get, 1500, 80);
+        while (add && Date.now() - t9 < 5000) { const a0 = add; if (!get()) break; ok = add === a0 && !add.disabled ? ok + 1 : 0; if (ok >= 2) break; await sleep(100); } }   // ร้านยังทำรายการก่อนหน้าอยู่ ปุ่มจะถูกปิด/วาดใหม่ → รอให้พร้อมก่อนกด
+      if (!add) { log('ซื้อยา: ไม่เจอ' + nm + 'ในร้าน'); return 0; }
       const price = num((row.querySelector('.pr') || {}).textContent || '0') || 1, inpOf = () => w.querySelector('input[data-inp="cart:' + add.dataset.cart + '"]'); PB.used = 1; fire(add); const inp = await waitFor(inpOf, 1500, 60);
       if (!inp) { const o = [...w.querySelectorAll('input[data-inp]')].map(x => x.dataset.inp).join(','); log('ซื้อยา: ใส่' + nm + 'ลงตะกร้าไม่ได้ (ครั้งที่ ' + t + '/3' + (add.disabled ? ' · ปุ่มถูกปิด' : '') + (add.isConnected ? '' : ' · หน้าร้านวาดใหม่') + (o ? ' · ในตะกร้า ' + o : '') + ')' + (t < 3 ? ' → เปิดร้านใหม่ลองอีกที' : '')); continue; }
       setV(inp, n); await sleep(250); const go = w.querySelector('button[data-cgo]'); if (!go) { log('ซื้อยา: ไม่เจอปุ่มยืนยันซื้อ (ครั้งที่ ' + t + '/3)'); continue; }
@@ -1801,7 +1810,7 @@
     return { pct, p, MSd, H, cap, today: bkkDay(), room: id => Math.max(0, saleCap(id) - matSoldToday(id) - (+(p.mats || {})[id] || 0)) }; };   // room = ขายวันนี้ได้อีกกี่ชิ้น (หักที่อยู่ในกระเป๋าแล้ว)
   // ก่อนขาย: วัสดุที่ขายวันนี้แล้วราคาจะต่ำกว่าเกณฑ์ → ฝากส่วนเกิน
   const matPut = async g => { const X = matCtx(g); if (!X) return false; const { p, MSd, H, cap, today, pct } = X, put = [], bad = [], putIdsNow = []; srvErrHook();
-    for (const id of Object.keys(p.mats || {})) { const have = +p.mats[id] || 0; if (have <= 0 || !matHoldable(p, id)) continue;
+    for (const id of Object.keys(p.mats || {})) { const have = +p.mats[id] || 0; if (have <= 0 || !matHoldable(p, id) || (S.brewWant && brewHold().has(id))) continue;
       const extra = have - Math.max(0, saleCap(id) - matSoldToday(id)); if (extra <= 0) continue;
       const t0 = Date.now(); MSd.send('put', id, extra); const ok = await waitFor(() => ((p.mats || {})[id] || 0) < have, 4000, 100); await sleep(280);
       if (!ok) { bad.push(matNm(id) + ' ' + extra.toLocaleString() + (srvErrSince(t0) ? ' (' + srvErrSince(t0) + ')' : '')); continue; }   // ฝากไม่เข้า = ไม่กันไว้ → ขายวันนี้เลย (กันกระเป๋าเต็มสำคัญกว่าราคา)
@@ -1901,7 +1910,7 @@
   const sellMatsDirect = async () => { try { const g = GM(), p = g && g.player, Bq = NC.QUIBag, MAT = NC.MATERIALS;
       if (!p || !Bq || !Bq.sellGoods || !Bq.canSellMat || !NC.matCount || !NC.invEntryAt || !(NC.Inv && NC.Inv.cells) || !MAT) return null;
       const byHand = id => !!(NC.SellHand && NC.SellHand.is ? NC.SellHand.is(id) : (MAT[id] || {}).byHand);
-      const ids = Object.keys(MAT).filter(id => NC.matCount(p, id) > 0 && Bq.canSellMat(id) && !MAT[id].keep && !byHand(id));
+      const hold = brewHold(), ids = Object.keys(MAT).filter(id => !hold.has(id) && NC.matCount(p, id) > 0 && Bq.canSellMat(id) && !MAT[id].keep && !byHand(id));
       const list = [].concat(...ids.map(id => (NC.Inv.cells(p, 'mat', id, 'pouch') || []).map(c => Object.assign({ id, kind: 'mat' }, c)).filter(c => !Bq.canSellCell || Bq.canSellCell(c)).map(c => NC.invEntryAt(c.k)))).filter(Boolean);
       if (!list.length) return { n: 0, empty: true };
       const cnt = () => ids.reduce((a, id) => a + (NC.matCount(p, id) || 0), 0), n0 = cnt(), g0 = readState().gold, sd0 = {}; for (const id of ids) sd0[id] = matSoldToday(id);
@@ -2062,7 +2071,7 @@
     log('ขาย: เริ่ม (น้ำหนัก ' + wt() + ')'); act('เปิดร้านลุงโกโก้');
     let w = await openShop(); if (!w) { log('ขาย: เปิดร้านไม่ได้ (ไม่เจอปุ่มเมนู/ร้านค้า)'); return; }
     const walk = btn(w, /พาเดินไปหาลุงโกโก้/); if (walk && /ต้องยืนใกล้/.test(txt(w))) { log('ขาย: เดินไปหาลุงโกโก้'); fire(walk); await waitFor(() => !/ต้องยืนใกล้/.test(txt(shopWin() || w)), 25000, 500); await sleep(500); }
-    w = shopWin(); const g0 = readState().gold;
+    w = shopWin(); let g0 = readState().gold;
     try { const ls = (w ? w.innerText : '').split('\n').map(x => x.trim()).filter(Boolean); const mp = cfg.matPrice || {}; let nP = 0;   // จำราคาขายวัสดุ (ชิ้นละ X) ไว้ใช้ตัดสินว่าต้มยาคุ้มไหม
       ls.forEach((l, k) => { const m = l.match(/^ชิ้นละ\s*([\d,.]+)/); if (m && k > 0 && !/^\d/.test(ls[k - 1])) { mp[ls[k - 1]] = parseFloat(m[1].replace(/,/g, '')); nP++; } });
       if (nP) { cfg.matPrice = mp; save(); } } catch (e) { }
@@ -2077,6 +2086,10 @@
     if (cfg.mktSell || S.mkNow) { const f = !!S.mkNow; S.mkNow = 0; try { act('วางขายของในตลาด'); await mkPass(GM(), f); } catch (e) { if (e && e.message === 'STOP') throw e; log('วางขายตลาด: ผิดพลาด ' + (e && e.message)); }
       await closeAll(); w = await openShop(); if (!w) { log('ขาย: เปิดร้านใหม่ไม่ได้'); return; } }   // หน้าตลาดปิดร้านลุงไปด้วยเสมอ → เปิดร้านลุงใหม่ทุกครั้ง   // ก่อนขายอุปกรณ์ให้ร้าน
     if (cfg.sellEquip) { try { act('ขายเมล็ด'); await sellSeeds(GM()); } catch (e) { if (e && e.message === 'STOP') throw e; log('ขายเมล็ด: ผิดพลาด ' + (e && e.message)); } }
+    const brewIn = async () => { if (!S.brewWant || !calm()) return true; act('ต้มยา'); await closeAll(); const b0 = readState().gold; await brewTry(); const b1 = readState().gold; if (g0 != null && b0 != null && b1 < b0) g0 -= b0 - b1; await closeAll(); w = await openShop(); if (!w) { log('ขาย: เปิดร้านใหม่ไม่ได้'); return false; }
+      const wk = btn(w, /พาเดินไปหาลุงโกโก้/); if (wk && /ต้องยืนใกล้/.test(txt(w))) { fire(wk); await waitFor(() => !/ต้องยืนใกล้/.test(txt(shopWin() || w)), 25000, 500); await sleep(500); w = shopWin() || w; } return true; };
+    if (!(await brewIn())) return;   // ก่อนขายวัสดุ: วัสดุต้มยังอยู่ครบ
+    const heldM = brewHold().size > 0;
     if (cfg.sellMats) { try { await waitFor(() => { const g = GM(), n = window.NC && NC.Shop && NC.Shop.npc; if (!g || !g.player || !n) return true; return Math.hypot(g.player.x - n.x, g.player.y - (n.y + 90)) < 170; }, 15000, 300);   // ฝากวัสดุต้องยืนใกล้ลุงโกโก้จริง (ไม่ใช่แค่หน้าต่างร้านเปิด)
         S.matDirty = 0; if ((act('ฝากวัสดุเข้าคลัง'), await matPut(GM()))) S.matDirty = 1; } catch (e) { if (e && e.message === 'STOP') throw e; log('ฝากวัสดุ: ผิดพลาด ' + (e && e.message)); } }
     let dirty = false; const reopen = async () => { if (!dirty) return true; dirty = false; await closeAll(); w = await openShop(); if (!w) { log('ขาย: เปิดร้านใหม่ไม่ได้'); return false; }
@@ -2122,6 +2135,10 @@
     if (!(await reopen())) return; act('รอเงินจากการขายเข้า'); let g1 = readState().gold; { const t0 = Date.now(); let st0 = Date.now(); while (Date.now() - t0 < 6000) { await sleep(400); const g = readState().gold; if (g !== g1) { g1 = g; st0 = Date.now(); } else if (Date.now() - st0 > 800) break; } }
     if (g0 != null && g1 != null) { S.sold += Math.max(0, g1 - g0); log('ขายของ +' + Math.max(0, g1 - g0).toLocaleString() + ' (น้ำหนักเหลือ ' + wt() + ')'); S.sellTail = { until: Date.now() + 30000, g: g1 }; }
     try { if ((S.buyQ && S.buyQ.length) || cfg.mktAuto || setBuyOn()) { act('เช็กตลาด/ซื้อของที่ตั้งไว้'); await mktBuyPass(GM()); w = await openShop(); } } catch (e) { if (e && e.message === 'STOP') throw e; log('ซื้อจากตลาด: ผิดพลาด ' + (e && e.message)); }
+    if (S.brewWant) try { if (!(await brewIn())) return;
+        if (S.brewWant) { S.brewEnd = 1; if (cfg.buyPots) log('ต้มยา: ยังติดการต่อสู้อยู่ → ซื้อยาแทนรอบนี้'); else { act('ต้มยา'); await closeAll(); await spend(doBrew, 'pot'); await closeAll(); w = await openShop(); if (!w) { S.brewWant = 0; return; } } S.brewWant = 0; }
+      } catch (e) { S.brewWant = 0; if (e && e.message === 'STOP') throw e; log('ต้มยา: ผิดพลาด ' + (e && e.message)); }
+    if (heldM && cfg.sellMats) try { act('ขายวัสดุที่กันไว้ต้ม'); await matPut(GM()); dirty = true; await sellMatsNow(true); await reopen(); } catch (e) { if (e && e.message === 'STOP') throw e; log('ขายวัสดุ: ผิดพลาด ' + (e && e.message)); }
     try { act('ซื้อยา'); await buyPots(shopWin() || w); } catch (e) { if (e && e.message === 'STOP') throw e; log('ซื้อยา: ผิดพลาด ' + (e && e.message)); }
     await closeAll();
   };
@@ -2176,7 +2193,7 @@
     if (why === 'อัปเดตบอท') { S.botUpdTry = Date.now(); S.botUpdWant = false; if (botReload()) await sleep(15000); return true; }   // ถึงค่ายแล้วโหลดส่วนขยายใหม่ + รีเฟรชหน้าทันที (บอทเริ่มต่อเองหลังรีเฟรช)   // ถึงค่ายแล้วกดอัปเดตทันที ไม่ทำธุระค่ายก่อน (หลังรีโหลดเริ่มบอทใหม่ ธุระค่ายจะทำตามปกติ)
     await closeAll();
     { const w0 = wPct(); if (false) { }   // เลิกข้ามวงจร: เช็กทุกอย่างทุกครั้งที่กลับค่าย ทำเฉพาะที่ขาด (v1.47.191)
-    else { S.poorWalk = false; if (S.rvGo && why === 'คัดกรองของในคลัง') { S.reviewNow = 0; const L = S.rvGo; await tm('ขาย/ซื้อ', () => rvSell(L)); await closeAll(); } else if (S.sellNow) { S.sellNow = 0; await tm('ขาย/ซื้อ', () => doSell()); } else { if (isPoor() && !lowLv()) { log('เงินน้อย (' + (readState().gold || 0).toLocaleString() + ') → ไม่ต้มยา ขายของแล้วซื้อยาเล็กแทน'); } else { if (lowLv()) log('เลเวลน้อย (Lv ' + ((GM() && GM().player && GM().player.lv) || '?') + ' ≤ ' + cfg.poorLv + ') → ต้มยาเล็กก่อน ไม่พอค่อยซื้อยาเล็ก'); await tm('ต้มยา', () => spend(doBrew, 'pot')); } let rp = await tm('ซ่อม', () => spend(doRepair, 'fix')); await tm('ขาย/ซื้อ', () => doSell());
+    else { S.poorWalk = false; if (S.rvGo && why === 'คัดกรองของในคลัง') { S.reviewNow = 0; const L = S.rvGo; await tm('ขาย/ซื้อ', () => rvSell(L)); await closeAll(); } else if (S.sellNow) { S.sellNow = 0; await tm('ขาย/ซื้อ', () => doSell()); } else { if (isPoor() && !lowLv()) { log('เงินน้อย (' + (readState().gold || 0).toLocaleString() + ') → ไม่ต้มยา ขายของแล้วซื้อยาเล็กแทน'); } else { if (lowLv()) log('เลเวลน้อย (Lv ' + ((GM() && GM().player && GM().player.lv) || '?') + ' ≤ ' + cfg.poorLv + ') → ต้มยาเล็กก่อน ไม่พอค่อยซื้อยาเล็ก'); S.brewWant = cfg.brew ? 1 : 0; await tm('ต้มยา', brewTry); } let rp = await tm('ซ่อม', () => spend(doRepair, 'fix')); if (S.brewWant) await tm('ต้มยาหลังซ่อม', brewTry); S.brewEnd = 0; await tm('ขาย/ซื้อ', () => doSell()); if (S.brewWant && !S.brewEnd) { S.brewWant = 0; await tm('ต้มยาท้ายรอบ', () => spend(doBrew, 'pot')); } S.brewWant = 0;
       if (rp === 'money' || rp === 'walk' || rp === 'fail') { log('ซ่อมรอบแรกไม่สำเร็จ (' + rp + ') → ลองซ่อมซ้ำหลังขายของ'); rp = await tm('ซ่อมซ้ำ', () => spend(doRepair, 'fix')); }
       if (rp === 'ok' || rp === 'skip') S.rpFails = 0; else { S.rpFails = (S.rpFails || 0) + 1; if (S.rpFails >= 2) { S.rpBlockUntil = Date.now() + 10 * 60000; log('⚠ ซ่อมไม่สำเร็จ ' + S.rpFails + ' รอบติด (' + rp + ') → ฟาร์มต่อ ไม่กลับค่ายเพราะความทนอีก 10 นาที · เช็กเหรียญ/ทางเดินไปป๋าหมูหริ่ง'); } } try { await tm('สกิล', () => doSkills()); } catch (e) { if (e && e.message === 'STOP') throw e; log('สกิล: ผิดพลาด ' + (e && e.message)); } S.campDoneAt = Date.now(); } } }
     // ด่านตรวจก่อนออกค่าย: น้ำหนักยังเกิน 85% → ลองฝากวัสดุทั้งหมดเข้าคลัง (ไม่มีน้ำหนัก) → ยังเกิน = หยุดบอทในค่าย บอกของที่หนักสุด
@@ -5156,10 +5173,11 @@
   // การ์ดที่ชี้ → คีย์ตลาด: อุปกรณ์ item:id · วัตถุดิบ mat:id · ยา pot:id (หาจากชื่อหัวการ์ด) · รูน rune:bl_rune_<ชนิด>_<ขั้น> (หน้าการ์ดรูนของถุงรูน)
   const hpCardId = () => { const SQ = window.NC && NC.SQ; if (!SQ || !SQ.isOpen || !SQ.el) return ''; let txt = '', rn = false;
     for (const w of ['cardfull', 'card', 'runecard']) { try { if (SQ.isOpen(w)) { const el = SQ.el(w); if (el && el.textContent) { txt = el.textContent.trim(); rn = w === 'runecard'; break; } } } catch (x) { } }
-    if (!txt) return '';
-    if (rn) { const R = (NC.BL && NC.BL.RUNES) || {}; let key = '', bn = 0; for (const kd in R) { const nm = R[kd] && R[kd].n; if (!nm) continue; ['I', 'II', 'III'].forEach((rm, i) => { const full = nm + ' ' + rm; if (full.length > bn && txt.startsWith(full)) { key = 'rune:bl_rune_' + kd + '_' + (i + 1); bn = full.length; } }); } return key; }
+    if (!txt) return ''; const hd = w0 => w0.slice(0, 90); if (HP.hd === hd(txt) + rn && HP.hk) return HP.hk;   // การ์ดเดิม → ไม่ค้นชื่อใหม่ทุกครั้ง
+    const keepK = k => { HP.hd = hd(txt) + rn; HP.hk = k; return k; };
+    if (rn) { const R = (NC.BL && NC.BL.RUNES) || {}; let key = '', bn = 0; for (const kd in R) { const nm = R[kd] && R[kd].n; if (!nm) continue; ['I', 'II', 'III'].forEach((rm, i) => { const full = nm + ' ' + rm; if (full.length > bn && txt.startsWith(full)) { key = 'rune:bl_rune_' + kd + '_' + (i + 1); bn = full.length; } }); } return keepK(key); }
     let key = '', bn = 0; const tb = [['item', IT()], ['mat', (window.NC && NC.MATERIALS) || {}], ['pot', (window.NC && NC.POT && NC.POT.DEF) || {}]];
-    for (const [kd, T] of tb) for (const k in T) { const n = T[k] && T[k].name; if (n && n.length > bn && txt.startsWith(n)) { key = kd + ':' + k; bn = n.length; } } return key; };
+    for (const [kd, T] of tb) for (const k in T) { const n = T[k] && T[k].name; if (n && n.length > bn && txt.startsWith(n)) { key = kd + ':' + k; bn = n.length; } } return keepK(key); };
   // วัตถุดิบ: ราคาขายร้านลุงโกโก้ตอนนี้ (% ของราคาเต็ม) + ขายวันนี้ไปแล้ว + ขายได้อีกกี่ชิ้นก่อนต่ำกว่าเกณฑ์ (สูตรเกม: 400 ชิ้นแรกราคาเต็ม แล้วลดชิ้นละ 1/5000 ต่ำสุด 40%)
   const npcLine = id => { try { if (!id.startsWith('mat:')) return ''; const mid = id.slice(4), M = (NC.MATERIALS || {})[mid], pl = GM() && GM().player;
       if (!M || !matHoldable(pl, mid) || !(NC.Online && NC.Online.enabled)) return ''; const sold = matSoldToday(mid), pc = Math.max(40, 100 - Math.max(0, sold - 400) / 50), T = salePct(mid), left = Math.max(0, K.MAT_FULL + (100 - T) * K.MAT_DROP / 100 - sold), u = +NC.Econ.quote(mid, 1, pl) || 0;
@@ -5264,32 +5282,44 @@
       let b = pe.nextElementSibling; if (!b || !b.classList.contains('ncb-gb')) { b = document.createElement('span'); b.className = 'ncb-gb'; b.style.cssText = 'display:inline-block;margin-left:6px;padding:0 9px;border-radius:999px;font-size:12px;font-weight:800;line-height:18px;vertical-align:middle;pointer-events:none;border:1px solid;white-space:nowrap'; pe.insertAdjacentElement('afterend', b); }
       b.style.background = st[0]; b.style.color = st[1]; b.style.borderColor = st[2]; b.style.borderStyle = a === z ? 'solid' : 'dashed'; if (b.textContent !== txt) b.textContent = txt; }
     document.querySelectorAll('.ncb-gb').forEach(b => { const p = b.previousElementSibling; if (!p || !RX.test((p.textContent || '').replace(/\s+/g, ' '))) b.remove(); }); } catch (e) { } }, 500);
-  setInterval(() => { try { const SQ = window.NC && NC.SQ; if (!SQ || !SQ.el) return;
+  // ===== v0.0.22: กล่องราคาใต้การ์ดไอเทม แบบแถบเทียบราคา · สูงคงที่ตั้งแต่ขึ้น · มีราคาเก่าขึ้นทันที (สีจาง) แล้วอัปเดตในที่เดิม =====
+  const HPK = 'ncbx_hp'; try { const o = JSON.parse(localStorage.getItem(HPK) || '{}') || {}; HP.old = {}; for (const k in o) if (o[k] && Date.now() - o[k].t < 3 * 864e5) HP.old[k] = o[k]; } catch (e) { HP.old = {}; }
+  const hpKeep = (id, o) => { const a = HP.old[id], b = JSON.stringify(Object.assign({}, a, { t: 0 })), n = Object.assign({}, a, o); if (JSON.stringify(Object.assign({}, n, { t: 0 })) === b && a && Date.now() - a.t < 6e5) return; n.t = Date.now(); HP.old[id] = n; if (Date.now() - (HP.saveT || 0) < 3000) return; HP.saveT = Date.now(); try { const ks = Object.keys(HP.old); if (ks.length > 300) for (const k of ks.sort((x, y) => HP.old[x].t - HP.old[y].t).slice(0, ks.length - 300)) delete HP.old[k]; localStorage.setItem(HPK, JSON.stringify(HP.old)); } catch (e) { } };
+  // เลขที่รู้ตอนนี้: ของที่เพิ่งถามมา → ของที่จำไว้ (จาง) → ราคาที่บอทเก็บไว้ตอนคัดของ (จาง)
+  const hpNums = id => { const t = Date.now(), o = HP.old[id] || {}, m = MV[id] || {}, c = PC[id], c24 = CH[id + '|24h'], c30 = CH[id + '|30d'], s = (SC[id] || {}).v, ok = z => z && t - z.t < 11 * 60000, R = {};
+    const put = (k, live, v, alt) => { R[k] = live ? { v, f: 1 } : o[k] != null ? { v: o[k], f: 0 } : alt > 0 ? { v: alt, f: 0 } : null; };
+    const T24 = ok(c24) ? typicalOf(id, '24h') : null, T30 = ok(c30) ? typicalOf(id, '30d') : null; put('h24', ok(c24), T24 ? T24.v : 0); put('n24', ok(c24), c24 ? c24.n || 0 : 0); put('d7', ok(c), c && c.med > 0 ? c.med : 0, m.v7); put('h30', ok(c30), T30 ? T30.v : 0, m.v30);
+    const nw = (s || []).reduce((a, z) => (+z.at > (a ? +a.at : 0) ? z : a), null), one = nw && (+nw.n || 1) === 1 && +nw.price > 0, sOk = ok(SC[id]) || (ok(c) && !(c.s > 0)); put('last', sOk, one ? +nw.price : c && c.last > 0 ? c.last : 0); put('lastAt', sOk, nw ? +nw.at : 0);
+    const L = HP.cache[id]; R.low = L ? { v: L.v, f: t - L.t < 90000 ? 1 : 0 } : o.low != null ? { v: o.low, f: 0 } : null; R.cnt = L ? { v: L.n, f: R.low.f } : o.cnt != null ? { v: o.cnt, f: 0 } : null;
+    const w = {}; for (const k in R) if (R[k] && R[k].f) w[k] = R[k].v; if (Object.keys(w).length) hpKeep(id, w); return R; };
+  const hpBound = t => { const b = /ผูกตัว\s*([\d,]+)/.exec(t), h = /มีอยู่\s*([\d,]+)/.exec(t); if (!b) return ''; const n = num(b[1]), a = h ? num(h[1]) : n; return !(n > 0) ? '' : n >= a ? 'ของคุณผูกตัว ขายไม่ได้' : 'ผูกตัวอยู่ ' + n.toLocaleString() + ' จาก ' + a.toLocaleString() + ' ชิ้น ขายไม่ได้'; };
+  const hpBoxHtml = (id, bound) => { const R = hpNums(id), f = n => Math.round(n).toLocaleString(), DIM = '#a89f8a', INK = '#4a3208', SUB = '#8a7a56', val = (x, none) => !x ? '<span style="color:#d3c8ae">—</span>' : '<span style="color:' + (x.f ? INK : DIM) + '">' + (x.v > 0 ? f(x.v) : none) + '</span>';
+    const ln = 'display:flex;align-items:center;gap:8px;height:19px;white-space:nowrap;overflow:hidden', lab = 'color:' + SUB + ';font-weight:600', hr = '<div style="height:1px;background:#0000001a;margin:5px 0"></div>', mx = Math.max(1, ...['h24', 'd7', 'h30'].map(k => (R[k] && R[k].v) || 0));
+    let tag = ''; if (R.low && R.low.v > 0 && R.h30 && R.h30.v > 0) { const p = Math.round((R.low.v / R.h30.v - 1) * 100); tag = p >= 10 ? ['แพงกว่า 30 วัน ' + p.toLocaleString() + '%', '#ffe2ad', '#7a4300'] : p <= -10 ? ['ถูกกว่า 30 วัน ' + -p + '%', '#cdeed6', '#0f5a2a'] : ['ราคาปกติ', '#e6e9f2', '#3d4660']; }
+    const bar = (t, k) => '<div style="' + ln + '"><span style="' + lab + ';width:44px;flex:none">' + t + '</span><span style="flex:1;height:7px;border-radius:4px;background:#0000000f;overflow:hidden"><span style="display:block;height:7px;border-radius:4px;width:' + (R[k] && R[k].v > 0 ? Math.max(3, Math.round(R[k].v / mx * 100)) : 0) + '%;background:' + (R[k] && R[k].f ? '#3f7fe0' : '#b9c9e6') + '"></span></span><span style="min-width:62px;text-align:right">' + val(R[k], 'ไม่มีขาย') + '</span></div>';
+    return '<div style="background:#fffaf0;border:1px solid #ecd9ae;border-radius:8px;padding:7px 10px 8px;font-size:12.5px">' +
+      '<div style="' + ln + '"><span style="' + lab + '">ถูกสุดตอนนี้</span><span style="margin-left:auto;' + lab + '">' + (R.cnt ? (R.cnt.v > 0 ? 'วางขาย ' + f(R.cnt.v) + ' รายการ' : '') : 'กำลังเช็คราคา…') + '</span></div>' +
+      '<div style="' + ln + ';height:29px"><b data-hp="low" style="font-size:' + (R.low && !(R.low.v > 0) ? 16 : 22) + 'px;color:' + (!R.low ? '#d3c8ae' : !R.low.f ? DIM : R.low.v > 0 ? '#0b4fcf' : SUB) + '">' + (!R.low ? '—' : R.low.v > 0 ? f(R.low.v) : 'ไม่มีคนวางขาย') + '</b>' + (tag ? '<span style="margin-left:auto;font-size:11.5px;padding:1px 8px;border-radius:7px;background:' + tag[1] + ';color:' + tag[2] + '">' + tag[0] + '</span>' : '') + '</div>' + hr +
+      bar('24 ชม.', 'h24') + bar('7 วัน', 'd7') + bar('30 วัน', 'h30') + hr +
+      '<div style="' + ln + '"><span style="' + lab + '">ขายใน 24 ชม.</span><span style="margin-left:auto">' + (R.n24 && R.n24.v > 0 ? '<span style="color:' + (R.n24.f ? INK : DIM) + '">' + f(R.n24.v) + ' ชิ้น</span>' : val(R.n24, 'ไม่มีขาย')) + '</span></div>' +
+      '<div style="' + ln + '"><span style="' + lab + '">ขายล่าสุด' + (R.lastAt && R.lastAt.v > 0 ? ' ' + ago(R.lastAt.v) : '') + '</span><span style="margin-left:auto">' + val(R.last, 'ไม่มีขาย') + '</span></div>' + (bound ? hr + '<div style="' + ln + ';color:#a34a00">🔒 ' + hpHtml(bound) + '</div>' : '') + '</div>'; };
+  const hpTick = () => { try { const SQ = window.NC && NC.SQ; if (!SQ || !SQ.el) return;
     const rm = () => { for (const w of ['cardfull', 'card', 'runecard']) { try { const el = SQ.el(w), o = el && el.querySelector('.ncb-hp'); if (o) o.remove(); } catch (x) { } } };
     if (!cfg.hotPrice || !GM()) { rm(); return; } hpHook();
     const id = hpCardId(); if (!id) { HP.id = ''; return; }
     const now = Date.now(); if (id !== HP.id) { HP.id = id; HP.since = now; }
-    const c = HP.cache[id], fresh = c && now - c.t < 60000;
-    if (!fresh && now - HP.since >= 500 && !HP.pend && now - HP.lastAsk >= 1500 && !SQ.isOpen('cmarket')) { const W = NC.OnlineWorld;
+    const c = HP.cache[id], fresh = c && now - c.t < 60000, on = now - HP.since >= 200;
+    if (!fresh && on && !HP.pend && now - HP.lastAsk >= 1500 && !SQ.isOpen('cmarket')) { const W = NC.OnlineWorld;
       if (W && W.send && W.commandSeq) { const ci = id.indexOf(':'), q = { action: 'cmarket', kind: 'find', find: { k: id.slice(0, ci), ids: [id.slice(ci + 1)], sort: 'price', page: 0 } }; HP.pend = { q, id, t: now }; HP.lastAsk = now; try { W.send(q); } catch (e) { HP.pend = null; } } }
     if (HP.pend && now - HP.pend.t > 8000) HP.pend = null;   // ไม่มีคำตอบ → เลิกรอ
-    if (now - HP.since >= 500) hpExtra(id);
-    const parts = [];   // แบ่งเป็นกล่องสีคนละสี: m = ตลาดกลาง (เหลืองอุ่น) · n = ร้านลุงโกโก้ (ฟ้า) · k = คีย์ลัด (เทา)
-    if (fresh) { const x = (HP.x || {})[id], f = n => Math.round(n).toLocaleString();
-      const E = t => hpHtml(t), rowH = (lab, val, cnt) => '<div style="display:flex;align-items:baseline;gap:8px"><span style="min-width:104px">' + E(lab) + '</span><b style="font-size:13px;color:#5a3000">' + E(val) + '</b>' + (cnt ? '<span style="margin-left:auto;background:#ffdf99;border-radius:6px;padding:0 7px;color:#6b3d00;white-space:nowrap">' + E(cnt) + '</span>' : '') + '</div>';
-      const mh = '<div style="font-size:12.5px">🛒 ถูกสุดตอนนี้ <b style="font-size:15px;color:#0b4fcf;background:#fffaf0;border-radius:6px;padding:0 6px">' + E(c.v ? f(c.v) : '') + '</b>' + (c.v ? '' : 'ไม่มีคนวางขาย') + '</div>' + (c.v && c.n > 0 ? '<div style="margin-top:2px">มีวางขายอยู่ <b style="color:#5a3000">' + E(c.n.toLocaleString()) + '</b> รายการ</div>' : '') +
-        (x ? '<div style="margin-top:2px">ขายล่าสุด: <b style="color:#5a3000">' + E(x.last ? f(x.last) : '-') + '</b>' + (x.lastAt ? ' (' + E(ago(x.lastAt)) + ')' : '') + '</div><div style="height:1px;background:#0000001f;margin:4px 0"></div>' +
-          rowH('ราคากลาง 24 ชม.', x.h24 ? f(x.h24) : x.n24 === 0 ? 'ไม่มีขาย' : '-', x.h24 && x.n24 > 0 ? 'ขาย ' + f(x.n24) + ' ชิ้น' : '') +
-          rowH('ราคากลาง 7 วัน', x.med7 ? f(x.med7) : '-', x.med7 && x.s7 > 0 ? 'ขาย ' + f(x.s7) + ' ครั้ง' : '') +
-          rowH('ราคากลาง 30 วัน', x.h30 ? f(x.h30) : x.n30 === 0 ? 'ไม่มีขาย' : '-', x.h30 && x.n30 > 0 ? 'ขาย ' + f(x.n30) + ' ชิ้น' : '') : '<div>กำลังดึงราคาที่ขายออก…</div>');
-      parts.push(['m', '', mh]);   // กล่องตลาดกลาง: ราคาตัวหนา · จำนวนที่ขายเป็นป้ายแยกชิดขวา
-      if (id.startsWith('item:') && cfg.valKeep) { const cid = id.slice(5); S.live[id] = { v: c.v || null, n: c.n || 0, t: c.t }; if (isGear(cid)) { const j = judge({ id: cid, rows: [] }), m = MV[id]; if (j.st === 'wait') mvWant.add(id); else parts.push(['b', j.st === 'ok' ? '🤖 บอทคิดว่าขายได้ ~' + f(j.v) + ' · เก็บไว้ขาย' + (m && m.spike ? '\n⚠ ราคาพุ่งผิดปกติ ใช้ราคาที่ต่ำกว่า' : '') : '🤖 ' + j.why + ' · ขายลุง']); } }
-      if (cfg.mktHot && cfg.mktKey) parts.push(['k', '⌨ กด ' + cfg.mktKey + ' = เปิดตลาดชิ้นนี้']); }
-    else if (now - HP.since >= 500) parts.push(['m', '🛒 กำลังเช็คราคา…']); else return;
-    const BS = { b: 'background:#dff5e6;color:#14532d', m: 'background:#fff1cf;color:#8a4f00', n: 'background:#dcecff;color:#1f3d6b', k: 'background:#eceff6;color:#4a5270' }, html = parts.map(([k, t, raw]) => '<div style="' + BS[k] + ';border-radius:7px;padding:4px 8px;' + (raw ? '' : 'white-space:pre-line') + '">' + (raw || hpHtml(t)) + '</div>').join('');
+    if (on) hpExtra(id);
+    let bot = ''; if (id.startsWith('item:') && cfg.valKeep && isGear(id.slice(5))) { const cid = id.slice(5); if (c) S.live[id] = { v: c.v || null, n: c.n || 0, t: c.t }; const j = judge({ id: cid, rows: [] }), m = MV[id]; if (j.st === 'wait' && on) mvWant.add(id);
+      bot = j.st === 'wait' ? '🤖 กำลังคิดว่าควรเก็บหรือขาย…' : j.st === 'ok' ? '🤖 บอทคิดว่าขายได้ ~' + Math.round(j.v).toLocaleString() + ' · เก็บไว้ขาย' + (m && m.spike ? '\n⚠ ราคาพุ่งผิดปกติ ใช้ราคาที่ต่ำกว่า' : '') : '🤖 ' + j.why + ' · ขายลุง'; }
     for (const w of ['cardfull', 'card', 'runecard']) { try { if (!SQ.isOpen(w)) continue; const el = SQ.el(w); if (!el) continue; let sp = el.querySelector('.ncb-hp');
+      const bd = hpBound(sp ? (el.textContent || '').replace(sp.textContent, '') : el.textContent || ''), html = hpBoxHtml(id, bd) + (bot && !/^ของคุณผูกตัว/.test(bd) ? '<div style="background:#dff5e6;color:#14532d;border-radius:7px;padding:4px 8px;white-space:pre-line;min-height:2.7em;box-sizing:content-box">' + hpHtml(bot) + '</div>' : '');
       if (!sp) { sp = document.createElement('div'); sp.className = 'ncb-hp'; sp.style.cssText = 'padding:6px 8px 7px;font-size:11.5px;font-weight:700;border-top:1px solid #e3e8f1;pointer-events:none;display:flex;flex-direction:column;gap:5px;line-height:1.35'; el.appendChild(sp); }
-      if (sp._t !== html) { sp._t = html; sp.innerHTML = html; } } catch (x) { } } } catch (e) { } }, 400);
+      if (sp._t !== html) { sp._t = html; sp.innerHTML = html; } } catch (x) { } } } catch (e) { } };
+  setInterval(hpTick, 150);
   const ntp = (...xs) => '<div style="color:' + C.dim + ';font-size:14px;line-height:1.5;margin:3px 0 2px">' + xs.filter(Boolean).map(x => '<div style="display:flex;gap:4px"><span>•</span><span>' + x + '</span></div>').join('') + '</div>';   // คำอธิบายแบบข้อสั้นๆ ทีละบรรทัด (แสดงเต็ม · ใช้ในแผงข้าง)
   // คำอธิบายในแผงตั้งค่า: มี ≥ 2 ข้อ → พับเก็บเป็นแถบ ⓘ กดกาง/พับ (จำสถานะต่อกล่อง) · 1 ข้อ → แสดงเลย · ปุ่มล่างสุด = กาง/พับทั้งหมด
   const nt = (...xs) => { const L = xs.filter(Boolean); if (L.length < 2) return ntp(...L); let h = 0; const sg = L[0].replace(/<[^>]*>/g, ''); for (let i = 0; i < sg.length; i++) h = (h * 31 + sg.charCodeAt(i)) | 0;
@@ -6507,6 +6537,7 @@
   setInterval(() => { try { if (S.running) aheadTick(); } catch (e) { } }, 5000);
   // ---- มีอะไรใหม่
   const NEWS = [
+    ['0.0.22', '1 ม.ค. 2027', ['กล่องราคาใต้ไอเทมแบบใหม่ เห็นว่าแพงหรือถูกกว่าปกติ ขึ้นเร็วขึ้น และไม่หดไปหดมา', 'ของที่ผูกตัวจะบอกว่าขายไม่ได้', 'ต้มยาระหว่างทำธุระในค่าย ไม่ต้องยืนรอ 20 วินาที', 'ซื้อยาสีที่สองรอปุ่มพร้อมก่อนกด']],
     ['0.0.21', '1 ม.ค. 2027', ['กดยืนยันขายของในคลัง ขายเฉพาะชิ้นที่เลือก ไม่เปิดตลาดเอง มีปุ่ม ดูตลาด ท้ายแต่ละชิ้น', 'ปุ่มขายเดี๋ยวนี้และวางขายตลาด กดตอนบอทหยุดแล้วทำงานจริง', 'ซื้อยาสีที่ใกล้หมดก่อน ซื้อไม่ติดเปิดร้านใหม่ลองซ้ำ', 'จำนวนยาที่พก ตั้งแยกของแต่ละตัวละคร']],
     ['0.0.20', '31 ธ.ค. 2026', ['หลุดมาหน้าเลือกตัวละครตอนบอทรัน หรือกดเริ่มที่หน้านั้น กดเข้าเล่นให้เลย', 'บอสเล็งเราเมื่อไรหนีทันที และหลบตามขนาดท่าจริงของบอสแต่ละตัว', 'สีสถานะ แดง = หยุด เขียว = ทำงาน เหลือง = รอเข้าเกม', 'คำเตือนเก่าบนชื่อแท็บหายเมื่อกดเริ่มหรือหยุด', 'จดจำนวนคนแต่ละแชนแนลลง Log ยังไม่ย้ายให้']],
     ['0.0.19', '31 ธ.ค. 2026', ['บอทเริ่มต่อเองหลังอัปเดต ย่อแผงให้เลย ไม่บังจอ', 'หน้ามีอะไรใหม่ไม่เด้งแล้ว มีป้าย ใหม่ ตรงเลขเวอร์ชัน กดอ่านเมื่อไรก็ได้']],
@@ -6537,7 +6568,7 @@
     NWE.style.display = 'block'; NWE.scrollTop = 0; newsPlace(); newsSeen(); root._last = null; ui(); };
   {
     window.addEventListener('storage', e => { if (e.key === NEWS_KEY) { root._last = null; ui(); } }); }
-  window.__ncBot = { rvSell, buyPots2: buyPots, CHN, chParse, chRead, dgAreas, lobbyRaw, inLobby, titleClear, LT, ltTick, lt10, dkIdle, dkInfo, dxSnap, midSigs, popCheck, valRoom, keepPass2: keepPass, LG, lgAdd, lgCat, lgChar, logText, setDiff, setTry, setBak, pSize, pTgt, pInfo, pLock, pHit, pqTick, pqGet, PQ, PLK, KV, kvTick, DX, dxTick, dkSus, jnSum, jnNone, jnHr, junkList, junkH, dyChart, darkCard: () => dkCard(), DY, dyGet, dySum, dyKey, dySave, stKeep, valReady, valSig, valDue, statBody, mkCands, mkOdds, mkComp, mkMeta, mSold, mkGate, mkOpenNote, updMin, botUpdGo, capped, jnGo, jnLow, jnEst, coinPer, JNx: JN, jnPlan, mtWeek, mpJunk, fixKeep, fltRule, noSell, iconOf, judge, MV, mvCalc, mvFetch, mvOf, CH, markOf, botWhy, reviewList, reviewRun, soldList, fltImport, noteBar, reTxt, wkLast, mkPrice, mkRef, cfgDef: DEF, wkInfo, wkTxt, salePct, saleCap, BB, dList, dwOpen, loginUp, needUser, netGap, matCtx, JN, jnScan, jnRank, jnShould, mtLeft, mtCap, mtPct, mwOpen, NET, netTick, nReload, canGo, fleeOrder, fleeNextTxt, potWhyRaw, potFloor, buyPots, doSell, retWhy2: retWhy, FL, fleeWatch, fleeWhy, fleeTxt, fleeMaps, fleeSpot, BM: bossMapSet, tick, tabBody, openPlanner, planPull, aheadTick, freeResetPass, laneGift, newsOpen, applyPlan, PDget: () => PD, recalc, stReal, atkSig, scoreMaps, rankCtx, recBox, mpOpen, ST, ML, mailTick, retWhy, DK, ID, verifyUp, darkEnter, darkExit, idleStep, deadMove, autoCfg, acApply, setEncode, setApply, setDecode, BOSS, DG, DGR, dgRingEnsure, PC, WD: wdState, stageWarp, logGet: () => S.log, logAdd: log, FAST, dbgOn: () => (DBGX = {}), dbgGet: () => DBGX, planCompare, leafPaths, selfTest, freeResetPass, planPhases, pickBar, planBuilds, pathLv, aoeCap, resetCheck, evalCtx: (...a) => DPS.evalCtx(...a), skBest, planRun, planPath, planScore, planMids, baseWeapons, skAuto, shopWin, buyPots, mkPass, mkPlan, sellMatsDirect, mktBuyPass, wearSetPass, ownLive, mktBuyOne, sellSeeds, matPut, matTake, bkkDay, pickAllMobs, sellKits, MS, measSum, DPS, elOf, myAtk, scanAllMaps, readVitals, mapSwitch, recMaps, fltVerdict, fltKeep, fltCount, travel, stReset, stSample, parseXp, cfg, S, tick, warp, campCycle, readState, here, doSell, doBrew, doRepair, readDur, autoEquip, keepPass, valScan, gearPlan, mktScan, huntCheck, applyLowPower };
+  window.__ncBot = { HP, hpTick, hpBoxHtml, hpBound, calm, brewHold, brewTry, rvSell, buyPots2: buyPots, CHN, chParse, chRead, dgAreas, lobbyRaw, inLobby, titleClear, LT, ltTick, lt10, dkIdle, dkInfo, dxSnap, midSigs, popCheck, valRoom, keepPass2: keepPass, LG, lgAdd, lgCat, lgChar, logText, setDiff, setTry, setBak, pSize, pTgt, pInfo, pLock, pHit, pqTick, pqGet, PQ, PLK, KV, kvTick, DX, dxTick, dkSus, jnSum, jnNone, jnHr, junkList, junkH, dyChart, darkCard: () => dkCard(), DY, dyGet, dySum, dyKey, dySave, stKeep, valReady, valSig, valDue, statBody, mkCands, mkOdds, mkComp, mkMeta, mSold, mkGate, mkOpenNote, updMin, botUpdGo, capped, jnGo, jnLow, jnEst, coinPer, JNx: JN, jnPlan, mtWeek, mpJunk, fixKeep, fltRule, noSell, iconOf, judge, MV, mvCalc, mvFetch, mvOf, CH, markOf, botWhy, reviewList, reviewRun, soldList, fltImport, noteBar, reTxt, wkLast, mkPrice, mkRef, cfgDef: DEF, wkInfo, wkTxt, salePct, saleCap, BB, dList, dwOpen, loginUp, needUser, netGap, matCtx, JN, jnScan, jnRank, jnShould, mtLeft, mtCap, mtPct, mwOpen, NET, netTick, nReload, canGo, fleeOrder, fleeNextTxt, potWhyRaw, potFloor, buyPots, doSell, retWhy2: retWhy, FL, fleeWatch, fleeWhy, fleeTxt, fleeMaps, fleeSpot, BM: bossMapSet, tick, tabBody, openPlanner, planPull, aheadTick, freeResetPass, laneGift, newsOpen, applyPlan, PDget: () => PD, recalc, stReal, atkSig, scoreMaps, rankCtx, recBox, mpOpen, ST, ML, mailTick, retWhy, DK, ID, verifyUp, darkEnter, darkExit, idleStep, deadMove, autoCfg, acApply, setEncode, setApply, setDecode, BOSS, DG, DGR, dgRingEnsure, PC, WD: wdState, stageWarp, logGet: () => S.log, logAdd: log, FAST, dbgOn: () => (DBGX = {}), dbgGet: () => DBGX, planCompare, leafPaths, selfTest, freeResetPass, planPhases, pickBar, planBuilds, pathLv, aoeCap, resetCheck, evalCtx: (...a) => DPS.evalCtx(...a), skBest, planRun, planPath, planScore, planMids, baseWeapons, skAuto, shopWin, buyPots, mkPass, mkPlan, sellMatsDirect, mktBuyPass, wearSetPass, ownLive, mktBuyOne, sellSeeds, matPut, matTake, bkkDay, pickAllMobs, sellKits, MS, measSum, DPS, elOf, myAtk, scanAllMaps, readVitals, mapSwitch, recMaps, fltVerdict, fltKeep, fltCount, travel, stReset, stSample, parseXp, cfg, S, tick, warp, campCycle, readState, here, doSell, doBrew, doRepair, readDur, autoEquip, keepPass, valScan, gearPlan, mktScan, huntCheck, applyLowPower };
   { const dT = setInterval(() => { if (!(window.NC && NC.MAPS && GM())) return; clearInterval(dT); const ml = cfg.mapList || [];   // รายชื่อแมพที่โหลดไว้ก่อนเวอร์ชันนี้ไม่มีชั้นดัน → เติมให้เองไม่ต้องกดโหลดใหม่
       if (cfg.mapListD !== 4) { const L = buildMapList(); if (L) { cfg.mapList = L; cfg.mapListD = 4; save(); log('อัปเดตรายชื่อแมพจากข้อมูลเกม: ' + L.length + ' แมพ (ชั้นดัน/เหมือง ' + L.filter(x => x.d).length + ' ชั้น)'); ui(); }
         else if (ml.length && cfg.mapListD !== 2) { cfg.mapList = withDungeons(ml); cfg.mapListD = 2; save(); ui(); } } }, 2000); setTimeout(() => clearInterval(dT), 120000); }
