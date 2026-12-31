@@ -26,7 +26,7 @@
   };
   // ===== กันพังลามแบบโดมิโน: ส่วนไหนของแผงพัง → ขึ้นแค่กล่องเตือนตรงนั้น ส่วนอื่นและตัวบอทยังทำงานต่อ =====
   const ISO_ERR = {};
-  const BOT_VER = '0.0.14';   // ต้องตรงกับ manifest.json (แสดงที่หัวแผง)
+  const BOT_VER = '0.0.15';   // ต้องตรงกับ manifest.json (แสดงที่หัวแผง)
   const iso = (name, fn) => { try { const r = fn(); return r == null ? '' : r; } catch (e) {
     const now = Date.now(), msg = (e && e.message) || String(e);
     if (!ISO_ERR[name] || now - ISO_ERR[name].t > 60000) { ISO_ERR[name] = { t: now, msg }; try { console.warn('[NightCamp BOT] ' + name + ':', e); } catch (x) { } }
@@ -1682,7 +1682,7 @@
   setInterval(() => { try { const i = wkInfo(); if (i.known && i.left > 0) window.postMessage({ src: 'ncbx-bot', t: 'wk', end: Math.round((Date.now() + i.left) / 36e5) * 36e5, on: cfg.wkNote !== false }, location.origin); } catch (e) { } }, 60000);
   // มูลค่าประเมิน: อุปกรณ์ในคลัง + การ์ด/รูนในกระเป๋า (แสดงในแท็บสถิติ ไม่รวมกับเงินสุทธิ)
   const valScan = async force => {
-    const g = GM(), p = g && g.player, G = GR(); if (!p || !G || (!force && Date.now() - (S.valT || 0) < 300000) || S.valBusy) return; S.valBusy = true;
+    const g = GM(), p = g && g.player, G = GR(); if (!p || !G || !valReady() || (!force && Date.now() - (S.valT || 0) < 300000) || S.valBusy) return; S.valBusy = true; S.valSig = valSig();
     try { const M = NC.MATERIALS || {}, isRune = id => (NC.BL && NC.BL.isRune ? NC.BL.isRune(id) : false) || (M[id] || {}).kindTh === 'รูนจารึก';
       const st = {}; for (const c of G.store(p)) st[c.id] = (st[c.id] || 0) + 1;
       const sb = (() => { try { return (NC.Online.getState().lastSnapshot.self || {}).bound || {}; } catch (e) { return {}; } })();   // ของผูกตัว (ขายไม่ได้) เช่น {'mat:gx_drop': 7, 'potion:red': 10}
@@ -1692,13 +1692,14 @@
       // 💎 มูลค่าไอดี: ของที่สวม / กระเป๋า / คลัง (ไม่นับของผูกตัว/ชุดเริ่มต้น)
       const sell = id => IT()[id] && !(NC.isBound && NC.isBound(id)) && !(NC.isKitPiece && NC.isKitPiece(id)), wornU = G.wornUids(p);
       const wornL = GSLOTS.map(k => (p.equip || {})[k]).filter(Boolean), bagL = G.bag(p).filter(c => !wornU.has(c.u)).map(c => c.id), storeL = G.store(p).map(c => c.id);
-      await fetchPrices([...new Set(wornL.concat(bagL, storeL))].filter(sell).map(id => 'item:' + id).concat(Object.keys(st).map(id => 'item:' + id), Object.keys(cr)));
-      { const ks = [...new Set([...new Set(wornL.concat(bagL, storeL))].filter(sell).map(id => 'item:' + id).concat(Object.keys(st).map(id => 'item:' + id), Object.keys(cr)))]; await fetchSales(ks); await fetchChart(ks, '24h'); }   // ราคาซื้อขายรายครั้ง + จำนวนที่ขายใน 24 ชม. (🔥) (ของที่มีการซื้อขายเท่านั้น)
-      const prev = cfg.valPrev || {}, row = (k, n, nm, ic) => { const v = valOf(k), o = { k, n, nm, ic, v, d: trendOf(k), c: confOf(k), hot: demandOf(k) }; if (v != null) prev[k] = v; return o; };
+      const gearK = [...new Set(wornL.concat(bagL, storeL))].filter(sell).map(id => 'item:' + id); S.valErr = !(await fetchPrices([...new Set(wornL.concat(bagL, storeL))].filter(sell).map(id => 'item:' + id).concat(Object.keys(st).map(id => 'item:' + id), Object.keys(cr))));
+      const calc = () => {
+      const prev = cfg.valPrev || {}, vOf = k => { const m = k.startsWith('item:') ? mvOf(k) : null, v = m && m.v > 0 ? m.v : valOf(k); return v != null ? v : S.valErr && prev[k] > 0 ? prev[k] : null; }, row = (k, n, nm, ic) => { const v = vOf(k), o = { k, n, nm, ic, v, old: S.valErr && v != null && valOf(k) == null, d: trendOf(k), c: confOf(k), hot: demandOf(k) }; if (v != null) prev[k] = v; return o; };
       S.valStore = Object.keys(st).map(id => { const o = row('item:' + id, st[id], itName(id), SLOT_IC[slotsOf(IT()[id])[0]] || '📦'), si = setInfo(id); if (si) o.set = si.name; if ((IT()[id] || {}).bossGear) o.boss = 1; return o; }).sort((a, b) => (b.v || 0) * b.n - (a.v || 0) * a.n);   // 🧩 = ชิ้นในเซ็ต (เก็บไว้รวมเซ็ต)
+      const rows = L => { const q = {}; for (const id of L) if (sell(id)) q[id] = (q[id] || 0) + 1; return Object.keys(q).map(id => { const o = row('item:' + id, q[id], itName(id), SLOT_IC[slotsOf(IT()[id])[0]] || '📦'), si = setInfo(id); if (si) o.set = si.name; if ((IT()[id] || {}).bossGear) o.boss = 1; return o; }).sort((a, b) => (b.v || 0) * b.n - (a.v || 0) * a.n); }; S.valWorn = rows(wornL); S.valGear = rows(bagL.concat(storeL));
       const srt = (a, b) => (b.v || 0) * b.n - (a.v || 0) * a.n, all = Object.keys(cr).map(k => row(k, cr[k], nm[k] || (M[k.split(':')[1]] || {}).name || k, k.startsWith('rune:') ? '🔮' : '🃏'));
       S.valCard = all.filter(r => r.k.startsWith('mat:')).sort(srt); S.valRune = all.filter(r => r.k.startsWith('rune:')).sort(srt);
-      const sumI = L => { let v = 0, miss = 0, n = 0, bound = 0; for (const id of L) { if (!sell(id)) { bound++; continue; } const x = valOf('item:' + id); n++; if (x == null) miss++; else v += x; } return { v, n, miss, bound }; };
+      const sumI = L => { let v = 0, miss = 0, n = 0, bound = 0; for (const id of L) { if (!sell(id)) { bound++; continue; } const x = vOf('item:' + id); n++; if (x == null) miss++; else v += x; } return { v, n, miss, bound }; };
       const sumR = R => R.reduce((t, r) => ({ v: t.v + (r.v || 0) * r.n, miss: t.miss + (r.v == null ? r.n : 0) }), { v: 0, miss: 0 });
       // ยา + วัสดุ: ขายในตลาดไม่ได้ → วัสดุคิดราคาที่ร้านลุงโกโก้รับซื้อ (NC.Econ.priceOf) · ยาคิดราคาซื้อในร้าน (NC.POT.DEF)
       let misc = 0; try { const mm = Object.assign({}, p.matStore || {}); for (const id in (p.mats || {})) mm[id] = (mm[id] || 0) + (NC.matCount ? NC.matCount(p, id) : +p.mats[id]);
@@ -1707,8 +1708,10 @@
       const wv = sumI(wornL), bv = sumI(bagL.concat(storeL)), cv = sumR(S.valCard), rv = sumR(S.valRune), assets = wv.v + bv.v + cv.v + rv.v + misc;
       S.valAll = { worn: wv, items: bv, cards: cv, runes: rv, misc, assets, miss: wv.miss + bv.miss + cv.miss + rv.miss, bound: wv.bound + bv.bound, t: Date.now() };
       if (cfg.valHist) delete cfg.valHist;   // เลิกเก็บยอดรายวัน (v1.27.6)
-      cfg.valPrev = prev; save(); S.valT = Date.now();
-    } catch (e) { } finally { S.valBusy = false; ui(); }
+      cfg.valPrev = prev; save(); S.valT = Date.now(); };
+      calc(); ui(); if (!S.valErr) {      { const ks = [...new Set([...new Set(wornL.concat(bagL, storeL))].filter(sell).map(id => 'item:' + id).concat(Object.keys(st).map(id => 'item:' + id), Object.keys(cr)))]; await fetchSales(ks); calc(); await fetchChart(ks, '24h'); }   // ราคาซื้อขายรายครั้ง + จำนวนที่ขายใน 24 ชม. (🔥) (ของที่มีการซื้อขายเท่านั้น)
+        await mvFetch(gearK); calc(); }
+    } catch (e) { log('มูลค่าไอดี: คำนวณไม่ได้ ' + (e && e.message)); S.valT = Date.now(); } finally { S.valBusy = false; ui(); }
   };
   // ===== วัสดุเกินโควตาราคาเต็ม → ฝากคลังวัสดุ (ไม่คิดน้ำหนัก) ไว้ขายหลังเที่ยงคืน =====
   // ราคาชิ้นถัดไป = 1 − (ขายไปแล้ววันนี้ − 400) ÷ 5000 · ขายได้ถึงชิ้นที่ราคายัง ≥ cfg.matKeepPct% → ที่เหลือฝาก NC.MatStore.send('put', id, n) (ออนไลน์เท่านั้น)
@@ -1975,7 +1978,7 @@
       if (!P.manual && !q && gain < dep * 3) { if (force) log('⚖️ ไม่วาง ' + x.name + ': ได้เพิ่มแค่ ' + gain.toLocaleString() + ' ไม่คุ้มมัดจำ'); continue; }
       if ((+readState().gold || 0) < dep) { log('⚖️ เงินไม่พอจ่ายมัดจำ ' + dep.toLocaleString()); break; }
       const er = await mkList(g, x, P.price); if (er) { log('⚖️ วางขายไม่สำเร็จ: ' + x.name + ' (' + er + ') → หยุดวางรอบนี้'); break; }
-      free--; n++; placed.add(x.mk); newOnes.push(Object.assign({ lost: q ? q.lost : 0, nm: x.name, price: P.price, dep }, x.thing));
+      free--; n++; placed.add(x.mk); if (S.st) S.st.mkdep = (S.st.mkdep || 0) + dep; newOnes.push(Object.assign({ lost: q ? q.lost : 0, nm: x.name, price: P.price, dep }, x.thing));
       if (q) log('⚖️ ตัดราคา ' + q.nm + ' ' + q.old.toLocaleString() + ' → ' + q.np.toLocaleString() + (q.other ? ' (มีคนวาง ' + q.other.toLocaleString() + ')' : ' (ราคาตลาดลง)') + ' · เสียมัดจำ ' + q.left.toLocaleString());
       else log('⚖️ วางขาย ' + x.name + (x.n > 1 ? ' ×' + x.n : '') + ' ' + P.price.toLocaleString() + '/ชิ้น' + (P.manual ? ' (✎ ตั้งเอง)' : cheap > 0 ? ' (ตัดจากถูกสุด ' + cheap.toLocaleString() + ')' : ' (ราคาตลาด)') + ' · ได้สุทธิ ~' + Math.floor(gross * (1 - mkTax())).toLocaleString() + ' · มัดจำ ' + dep.toLocaleString()); }
     // 3) ชิ้นที่ถอนแล้วไม่ได้ช่อง (มีของที่ได้เพิ่มมากกว่า) → ฝากเข้าคลัง ไม่ให้หลุดไปขายให้ลุง (การ์ด/หินไม่ต้อง ลุงไม่รับขายรวมอยู่แล้ว)
@@ -4536,8 +4539,8 @@
   const curVals = () => { const s = readState(), x = parseXp(); return (s.gold != null && x) ? { g: s.gold, e: x.e, j: x.j, ep: x.ep, jp: x.jp } : null; };
   const stReset = () => {
     const v = curVals();
-    S.st = { run: 0, last: Date.now(), g0: v ? v.g : null, e0: v ? v.e : null, j0: v ? v.j : null, off: { g: 0, e: 0, j: 0 }, spent: 0, samples: [], now: null, stop: null };
-    S.sold = 0;
+    S.st = { run: 0, last: Date.now(), g0: v ? v.g : null, e0: v ? v.e : null, j0: v ? v.j : null, off: { g: 0, e: 0, j: 0 }, spent: 0, samples: [], now: null, stop: null, ck: charKey() };
+    S.sold = 0; DY.last = null; try { sessionStorage.removeItem(STK); } catch (e) { }
   };
   const stSample = () => {
     const st = S.st; if (!st) return; const now = Date.now();
@@ -4545,12 +4548,36 @@
     if (!S.running) return;
     const v = curVals(); if (!v) return;
     { const tl = S.sellTail; if (tl) { if (Date.now() > tl.until) S.sellTail = null; else if (v.g > tl.g) { S.sold += v.g - tl.g; log('ขายของ (เงินเข้าช้า) +' + (v.g - tl.g).toLocaleString()); tl.g = v.g; } else if (v.g < tl.g) tl.g = v.g; } }   // เงินขายที่เซิร์ฟส่งมาช้า · เงินลด (ซื้อยา) = ขยับฐานลง
-    if (st.g0 == null) { st.g0 = v.g; st.e0 = v.e; st.j0 = v.j; }
+    if (st.g0 == null) { st.g0 = v.g; st.e0 = v.e; st.j0 = v.j; } st.stop = v;   // ค่าล่าสุดตอนยังรันอยู่ (บอทหยุดเอง/รีเฟรช ก็นับต่อได้ถูก)
     { let dd = false; try { const pp = GM() && GM().player; dd = !!(pp && pp.dead > 0); } catch (e) { } if (!dd) st.gAlive = v.g - st.off.g; }   // เงินล่าสุดตอนยังไม่ตาย (ไว้วัดเงินที่เสียตอนตาย)
     st.now = { g: v.g - st.off.g, e: v.e - st.off.e, j: v.j - st.off.j, ep: v.ep, jp: v.jp };
+    try { dyAdd(st); } catch (e) { }
     st.samples.push({ run: st.run, g: st.now.g, e: st.now.e, j: st.now.j });
     while (st.samples.length > 1 && st.samples[0].run < st.run - 35 * 60000) st.samples.shift();
   };
+  // ===== v0.0.15: สถิติรายวัน + จำข้ามรีเฟรช =====
+  // รายวัน: localStorage ncbx_day_<ตัว> = { 'YYYY-MM-DD': { run (ms), g (เงินสุทธิ), e, j (% ของเลเวล), d (ตาย), sold, mail } } เก็บ 14 วัน (ตัดวันตามเวลาไทย เหมือนเกม)
+  const DYK = () => 'ncbx_day_' + (charKey() || S.st && S.st.ck || cfg.charKey || '_'), dyLoad = () => { try { return JSON.parse(localStorage.getItem(DYK()) || '{}') || {}; } catch (e) { return {}; } };
+  const DY = { ck: '', d: null, t: 0, last: null, mc: null, mt: 0, gl: [], sl: [] };
+  const dyGet = () => { const k = DYK(); if (DY.ck !== k) { DY.ck = k; DY.d = dyLoad(); DY.last = null; } return DY.d; };
+  const dySave = () => { try { if (!DY.d || !DY.ck) return; const ks = Object.keys(DY.d).sort(); while (ks.length > 14) delete DY.d[ks.shift()]; localStorage.setItem(DY.ck, JSON.stringify(DY.d)); DY.t = Date.now(); } catch (e) { } };
+  const mailN = () => { try { const n = +NC.MailWin.unclaimed(); return isFinite(n) ? n : null; } catch (e) { return null; } };
+  const dyAdd = st => { const D = dyGet(), day = bkkDay(), o = D[day] = D[day] || { run: 0, g: 0, e: 0, j: 0, d: 0, sold: 0, mail: 0 }, now = Date.now(), v = { run: st.run, g: st.now.g, e: st.now.e, j: st.now.j, d: S.runDeaths || 0, sold: S.sold || 0 }, L = DY.last;
+    // กดรับจดหมาย = จำนวนจดหมายที่มีของลดลง แล้วเงินขึ้นในไม่กี่วินาทีนั้น
+    const mc = mailN(); let mail = 0, dg = L ? v.g - L.g : 0; if (mc != null && DY.mc != null && mc < DY.mc) { DY.mt = now; mail += DY.gl.filter(x => now - x[0] < 4000 && x[1] > 0).reduce((a, x) => a + x[1], 0); DY.gl = []; } if (mc != null) DY.mc = mc;
+    if (now - DY.mt < 6000 && dg > 0) mail += dg; else if (dg) { DY.gl.push([now, dg]); if (DY.gl.length > 4) DY.gl.shift(); } const ds = L ? Math.max(0, v.sold - L.sold) : 0; if (ds) { DY.sl.push([now, ds]); if (DY.sl.length > 4) DY.sl.shift(); }
+    if (mail > 0) { st.mail = (st.mail || 0) + mail; o.mail += mail;   // กดรับจดหมายตอนเพิ่งขายของเสร็จ → ไม่นับซ้ำเป็นเงินขายของ
+      const dup = Math.min(mail, DY.sl.filter(x => now - x[0] < 6000).reduce((a, x) => a + x[1], 0)); if (dup > 0) { DY.sl = []; S.sold = Math.max(0, S.sold - dup); v.sold = S.sold; } }
+    if (L && v.run >= L.run) { o.run += v.run - L.run; o.g += dg; o.e += v.e - L.e; o.j += v.j - L.j; const dd = v.d >= L.d ? v.d - L.d : v.d; o.d += dd; st.d = (st.d || 0) + dd; o.sold = Math.max(0, o.sold + (S.sold0 === st.g0 ? v.sold - L.sold : 0)); } S.sold0 = st.g0; DY.last = v;
+    if (now - DY.t > 15000) { dySave(); stKeep(); } };
+  const STK = 'ncbx_st', stKeep = () => { try { const st = S.st; if (st && st.g0 != null && st.run > 0) sessionStorage.setItem(STK, JSON.stringify(Object.assign({}, st, { samples: st.samples.filter((x, i, a) => i % 5 === 0 || i === a.length - 1), sold: S.sold || 0, at: Date.now() }))); } catch (e) { } };
+  { try { const o = JSON.parse(sessionStorage.getItem(STK) || 'null'); if (o && o.ck && Date.now() - o.at < 12 * 36e5 && Array.isArray(o.samples)) { S.sold = o.sold || 0; S.st = Object.assign(o, { last: Date.now() }); } } catch (e) { } }
+  window.addEventListener('pagehide', () => { dySave(); stKeep(); });
+  const dySum = n => { const D = dyGet(), o = { run: 0, g: 0, e: 0, j: 0, d: 0, sold: 0, mail: 0, n: 0 }; for (let i = n[0]; i <= n[1]; i++) { const x = D[dyKey(i)]; if (!x) continue; o.n++; for (const k of ['run', 'g', 'e', 'j', 'd', 'sold', 'mail']) o[k] += x[k] || 0; } return o; };
+  const dyKey = ago => { const d = new Date(Date.now() + 7 * 36e5 - ago * 864e5); return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0'); };
+  const dyChart = () => { const D = dyGet(), L = []; for (let i = 6; i >= 0; i--) { const x = D[dyKey(i)], dt = new Date(Date.now() + 7 * 36e5 - i * 864e5); L.push({ v: x ? Math.round(x.g) : null, run: x ? x.run : 0, w: ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'][dt.getUTCDay()], now: !i }); } const mx = Math.max(1, ...L.map(x => Math.abs(x.v || 0)));
+    const sh = v => { const a = Math.abs(v); return (v < 0 ? '−' : '') + (a >= 1e6 ? (a / 1e6).toFixed(1) + 'ล.' : a >= 1e3 ? (a / 1e3).toFixed(a < 1e4 ? 1 : 0) + 'K' : a); };
+    return '<div style="font-size:14px;color:' + C.dim + ';margin:8px 0 2px">เงินสุทธิต่อวัน</div><div style="display:flex;align-items:flex-end;gap:6px;height:112px">' + L.map(x => '<div title="' + (x.v == null ? 'ไม่ได้รันบอท' : 'เงินสุทธิ ' + x.v.toLocaleString() + ' · รัน ' + (x.run / 36e5).toFixed(1) + ' ชม.') + '" style="flex:1;min-width:0;text-align:center;font-size:12.5px"><div style="color:' + (x.v < 0 ? '#ff8f8f' : '#e8eaf6') + ';white-space:nowrap">' + (x.v == null ? '' : sh(x.v)) + '</div><div style="height:' + (x.v == null ? 2 : Math.max(3, Math.round(Math.abs(x.v) / mx * 66))) + 'px;margin:3px 0;border-radius:4px 4px 0 0;background:' + (x.v == null ? '#2a3158' : x.v < 0 ? '#d9534f' : x.now ? '#ffd873' : '#8a7a45') + '"></div><div style="color:' + (x.now ? '#ffd873' : C.dim) + '">' + (x.now ? 'วันนี้' : x.w) + '</div></div>').join('') + '</div>'; };
   setInterval(stSample, 2000);
   const noteDeathLoss = async () => { const g0 = S.deathG; S.deathG = null; const st = S.st; if (g0 == null || !st) return;   // เงินที่เสียตอนตาย (เกมหัก ~1% ของที่พก) = เงินก่อนตาย − เงินหลังกลับค่าย · นับเมื่อลดลงอยู่ในช่วง 0.3–3% เท่านั้น (กันของอื่นปน)
     try { await waitFor(() => { const v = curVals(); return !!v && v.g - st.off.g < g0; }, 3000, 150); const v = curVals(); if (!v) return; const loss = g0 - (v.g - st.off.g);
@@ -4780,30 +4807,25 @@
   const p0 = () => (GM() && GM().player) || { equip: {} };
   // แถวมูลค่าไอดีบนแดชบอร์ด (กด → ไปแท็บสถิติ)
   const valRow = () => {   // แดชบอร์ด: เงินสดตอนนี้ (กด → แท็บสถิติ ดูมูลค่าไอดี)
-    if (Date.now() - (S.valT || 0) > 300000 && !S.valBusy) setTimeout(() => valScan(false), 0);
     const cash = +readState().gold || 0;
     return '<div data-a="gostat" title="เงินสดตอนนี้ · กดดูมูลค่าไอดีที่ ⚙ › สถิติ" style="cursor:pointer;display:flex;align-items:center;gap:6px;margin-top:8px;padding-top:7px;border-top:1px solid ' + C.line + ';white-space:nowrap">' +
       '<span style="font-size:14px;color:' + C.dim + '">💰 เงินสด</span><b style="margin-left:auto;font-size:15px;font-weight:600;color:#d9c48a">' + cash.toLocaleString() + '</b></div>';
   };
+  // ของเปลี่ยน (หรือเพิ่งโหลดเสร็จ) → นับใหม่ · ยังไม่มีข้อมูลจากเซิร์ฟ = ยังไม่นับ
+  const valReady = () => { try { const p = GM() && GM().player; if (!p || !GR()) return false; const O = NC.Online; return !(O && O.enabled) || !!((O.getState().lastSnapshot || {}).self); } catch (e) { return false; } };
+  const valSig = () => { try { const p = GM().player, G = GR(); return [G.store(p).length, G.bag(p).length, Object.keys(p.mats || {}).filter(k => p.mats[k] > 0).length, Object.keys(p.matStore || {}).filter(k => p.matStore[k] > 0).length, (p.potions || 0) > 0, (p.spPotions || 0) > 0, GSLOTS.map(k => (p.equip || {})[k] || '').join()].join('|'); } catch (e) { return ''; } };
+  const valDue = () => { if (!valReady() || S.valBusy) return false; const d = Date.now() - (S.valT || 0); return d > 300000 || (valSig() !== S.valSig && d > (S.valAll && S.valAll.assets > 0 ? 30000 : 3000)); };
   const valTotalBox = () => {
-    if (Date.now() - (S.valT || 0) > 300000 && !S.valBusy) setTimeout(() => valScan(false), 0);
-    const A = S.valAll, cash = +readState().gold || 0, f = v => Math.round(v).toLocaleString();
-    const ln = (ic, l, v, sub, col) => '<div style="display:flex;align-items:center;gap:7px;margin:5px 0;font-size:15px"><span style="width:18px;text-align:center">' + ic + '</span><span style="color:' + C.dim + '">' + l + (sub ? ' <span style="font-size:13px">' + sub + '</span>' : '') + '</span><b style="margin-left:auto;white-space:nowrap;color:' + (col || '#e8eaf6') + '">' + v + '</b></div>';
-    if (!A) return box('💎', 'มูลค่าไอดี (ประเมิน)', '#5ed39a', ln('💰', 'เงินสดตอนนี้', f(cash), '', '#ffd873') + '<div style="color:' + C.dim + ';font-size:15px">กำลังดึงราคาตลาด…</div>');
-    const tot = A.assets + cash;
-    const ms = n => n ? ' · ไม่มีราคา ' + n : '';
-    return box('💎', 'มูลค่าไอดี (ประเมิน)', '#5ed39a', ln('💰', 'เงินสดตอนนี้', f(cash), '', '#ffd873') +
-      ln('⚔️', 'ของที่สวมอยู่', '~' + f(A.worn.v), A.worn.miss ? '(ไม่มีราคา ' + A.worn.miss + ')' : '') + ln('📦', 'คลัง + กระเป๋า', '~' + f(A.items.v), A.items.miss ? '(ไม่มีราคา ' + A.items.miss + ')' : '') +
-      ln('🃏', 'การ์ด', '~' + f(A.cards.v)) + ln('🔮', 'รูน', '~' + f(A.runes.v)) + ln('🧪', 'ยา + วัสดุ', '~' + f(A.misc), '(ราคาร้าน)') +
-      '<div style="border-top:1px dashed ' + C.line + ';margin:6px 0 4px"></div><div style="display:flex;align-items:center;font-size:16px"><span>💎 รวม</span><b style="margin-left:auto;font-size:18px;color:#5ed39a">~' + f(tot) + '</b></div>' +
-      nt('ราคาตลาด = ต่ำสุดของ ราคากลาง 7 วัน / ขายล่าสุด / ถูกสุดตอนนี้ · ไม่ดูดาว/ออปชันของชิ้นนั้น', 'ไม่นับของผูกตัว/ชุดเริ่มต้น' + (A.bound ? ' (' + A.bound + ' ชิ้น)' : '') + (A.miss ? ' · ของที่ไม่มีราคาตลาด ' + A.miss + ' ชิ้นไม่ได้นับ' : ''), 'อัปเดต ' + new Date(A.t).toTimeString().slice(0, 5) + ' (ทุก 5 นาที)')); };
-  const valBoxes = () => { if (Date.now() - (S.valT || 0) > 300000 && !S.valBusy) setTimeout(() => valScan(false), 0);
-    const it = (r, col) => '<div style="display:flex;align-items:center;gap:6px;font-size:15px;margin:4px 0"><span>' + r.ic + '</span><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"' + (r.boss ? ' title="ของบอส · เก็บไว้เสมอ ไม่ขายร้าน"' : r.set ? ' title="ชิ้นในเซ็ต' + r.set + ' · เก็บไว้รวมเซ็ต"' : '') + '>' + (r.boss ? '👑 ' : '') + (r.set ? '🧩 ' : '') + r.nm + (r.n > 1 ? ' ×' + r.n : '') + '</span><b style="margin-left:auto;white-space:nowrap">' + (r.hot != null ? demandTag(r.hot) : '') + (r.v == null ? '<span style="color:' + C.dim + ';font-weight:400">ไม่มีราคา</span>' : '<span' + (r.c && r.c < 5 ? ' style="opacity:.7"' : '') + ' title="' + (r.c ? 'ค่ากลาง ' + r.c + ' ครั้งที่ขายล่าสุด' + (r.c < 5 ? ' (ซื้อขายน้อย ราคาอาจคลาด)' : '') : 'ราคากลาง 7 วัน') + (r.n > 1 ? ' · ชิ้นละ ' + r.v.toLocaleString() : '') + '">~' + (r.v * r.n).toLocaleString() + '</span>') + (r.d > 0 ? ' <span style="color:#5ed39a" title="ราคากำลังขึ้น">↑</span>' : r.d < 0 ? ' <span style="color:#ff8f8f" title="ราคากำลังลง">↓</span>' : '') + '</b></div>';
-    const one = (ic, t, col, list, empty) => { const tot = (list || []).reduce((a, r) => a + (r.v || 0) * r.n, 0), sh = (list || []).slice(0, S['vx' + t] ? 99 : 5);
-      return box(ic, t, col, (list && list.length ? sh.map(r => it(r, col)).join('') + (list.length > 5 ? '<div data-a="vx" data-vx="' + t + '" style="cursor:pointer;color:' + C.dim + ';font-size:14px">' + (S['vx' + t] ? '▴ ย่อ' : '▾ ดูทั้งหมด ' + list.length + ' รายการ') + '</div>' : '') +
-        '<div style="border-top:1px dashed ' + C.line + ';margin:6px 0 4px"></div><div style="display:flex;align-items:center;font-size:15px"><span>💰 มูลค่าประเมินรวม</span><b style="margin-left:auto;font-size:17px;color:' + col + '">~' + tot.toLocaleString() + '</b></div>' : '<div style="color:' + C.dim + ';font-size:15px">' + (S.valT ? empty : 'กำลังดึงราคาตลาด…') + '</div>')); };
-    return one('📦', 'อุปกรณ์ในคลัง (ประเมิน)', '#4fb3ff', S.valStore, 'คลังยังไม่มีอุปกรณ์') + one('🃏', 'การ์ดในกระเป๋า (ประเมิน)', '#c792ff', S.valCard, 'ไม่มีการ์ดในกระเป๋า') + one('🔮', 'รูนในกระเป๋า (ประเมิน)', '#ff8ad8', S.valRune, 'ไม่มีรูนในกระเป๋า') +
-      nt('ราคา = ค่ากลาง 7 ครั้งที่ขายล่าสุด (มีคนวางขายถูกกว่า → ใช้ราคานั้น)', 'ยังไม่ได้ขายจริง ไม่นับในเงินสุทธิ' + (S.valT ? ' · อัปเดต ' + new Date(S.valT).toTimeString().slice(0, 5) : '')); };
+    if (valDue()) setTimeout(() => valScan(true), 0);
+    const A = S.valAll, cash = +readState().gold || 0, f = v => Math.round(v).toLocaleString(), dim = C.dim;
+    if (!A) return box('💎', 'มูลค่าไอดี (ประเมิน)', '#5ed39a', '<div style="color:' + dim + ';font-size:15px">' + (valReady() ? 'กำลังนับของและดึงราคาตลาด…' : 'รอเข้าเกมก่อน') + '</div>');
+    const it = r => '<div style="display:flex;align-items:center;gap:6px;font-size:14.5px;margin:3px 0 3px 25px"><span>' + r.ic + '</span><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + (r.boss ? '👑 ' : '') + (r.set ? '🧩 ' : '') + r.nm + (r.n > 1 ? ' ×' + r.n : '') + '</span><b style="margin-left:auto;white-space:nowrap;font-weight:600">' + (r.hot != null ? demandTag(r.hot) : '') + (r.v == null ? '<span style="color:' + dim + ';font-weight:400">' + (S.valErr ? 'ถามราคาไม่ได้' : 'ไม่มีคนซื้อขาย') + '</span>' : (r.old ? '<span title="ราคาที่จำไว้ครั้งก่อน" style="color:' + dim + '">' : '<span>') + '~' + (r.v * r.n).toLocaleString() + '</span>') + (r.d > 0 ? ' <span style="color:#5ed39a" title="ราคากำลังขึ้น">↑</span>' : r.d < 0 ? ' <span style="color:#ff8f8f" title="ราคากำลังลง">↓</span>' : '') + '</b></div>';
+    const ln = (k, ic, l, v, L, sub) => { const op = !!S['vx' + k], can = L && L.length; return '<div ' + (can ? 'data-a="vx" data-vx="' + k + '" style="cursor:pointer;' : 'style="') + 'display:flex;align-items:center;gap:7px;margin:5px 0;font-size:15px"><span style="width:18px;text-align:center">' + ic + '</span><span>' + l + (sub ? ' <span style="font-size:13px;color:' + dim + '">' + sub + '</span>' : '') + (can ? ' <span style="color:' + dim + ';font-size:13px">' + (op ? '▴' : '▾') + '</span>' : '') + '</span><b style="margin-left:auto;white-space:nowrap">' + v + '</b></div>' + (can && op ? L.slice(0, 80).map(it).join('') : ''); };
+    const why = (a, L, none) => { const s = []; if (a.bound) s.push('ขายไม่ได้ ' + a.bound + ' ชิ้น'); if (a.miss) s.push((S.valErr ? 'ถามราคาไม่ได้ ' : 'ไม่มีคนซื้อขาย ') + a.miss); return s.length ? '(' + s.join(' · ') + ')' : !(L || []).length ? none : ''; };
+    return box('💎', 'มูลค่าไอดี (ประเมิน)', '#5ed39a', ln('', '💰', 'เงินสด', '<span style="color:#ffd873">' + f(cash) + '</span>') + ln('worn', '⚔️', 'ของที่สวมอยู่', '~' + f(A.worn.v), S.valWorn, why(A.worn, S.valWorn, '(ไม่ได้ใส่อะไร)')) + ln('gear', '📦', 'อุปกรณ์ในคลัง + กระเป๋า', '~' + f(A.items.v), S.valGear, why(A.items, S.valGear, '(ไม่มี)')) +
+      ln('card', '🃏', 'การ์ด', '~' + f(A.cards.v), S.valCard, why(A.cards, S.valCard, '(ไม่มี)')) + ln('rune', '🔮', 'รูน', '~' + f(A.runes.v), S.valRune, why(A.runes, S.valRune, '(ไม่มี)')) + ln('', '🧪', 'ยา + วัสดุ', '~' + f(A.misc), null, '(ราคาร้านลุง)') +
+      '<div style="border-top:1px dashed ' + C.line + ';margin:6px 0 4px"></div><div style="display:flex;align-items:center;font-size:16px"><span>💎 รวม</span><b style="margin-left:auto;font-size:18px;color:#5ed39a">~' + f(A.assets + cash) + '</b></div>' + (S.valErr ? '<div style="font-size:14px;color:#ffb454;margin-top:3px">⚠ ถามราคาตลาดไม่ได้ · ใช้ราคาที่จำไว้ครั้งก่อนไปก่อน</div>' : '') +
+      nt('ราคาสูตรเดียวกับหน้า 💎 เก็บของเข้าคลัง กันคนปั่นราคา · ดูจากชื่อของ ไม่ได้ดูดาวหรือออปชัน', 'ไม่นับของผูกตัวและชุดที่เกมแจก เพราะขายไม่ได้', 'นับล่าสุด ' + new Date(A.t).toTimeString().slice(0, 5) + (S.valBusy ? ' · กำลังดึงราคาเพิ่ม…' : ''))); };
   // ===== 🔎 ปุ่มลัด: ชี้ไอเทมในเกม (การ์ดขึ้น) แล้วกดปุ่ม → เปิดหน้าสินค้านั้นในตลาดกลางเลย (NC.CMarket.open('item:<id>') ที่เกมมีให้) =====
   // จำไอเทมที่การ์ดโชว์ล่าสุดผ่านช่อง NC.invCardExtras (ไม่เติมอะไรลงการ์ด) · กดปุ่มภายใน 60 วิหลังชี้ · ไม่ยิงอะไรเอง รอผู้เล่นกดปุ่ม
   const mkHover = (p, id) => { try { if (id) S.hov = { id, t: Date.now() }; } catch (e) { } return ''; };
@@ -5407,33 +5429,32 @@
         iso('แนะนำจากตลาด', mktBox) +
         iso('เปลี่ยนล่าสุด', () => box('🕒', 'เปลี่ยนล่าสุด', '#9aa3d1', '<div style="font-size:14px;line-height:1.7">' + (S.gearLog.length ? S.gearLog.join('<br>') : '<span style="color:' + C.dim + '">ยังไม่มี</span>') + '</div>'));
   };
-  const statBody = () => {   // เนื้อหาสถิติ (เดิมคือแท็บ สถิติ)
-      const st = S.st; if (!st) return iso('มูลค่าไอดี', valTotalBox) + '<div style="color:' + C.dim + ';margin-top:8px">กด "เริ่มบอท" เพื่อเริ่มนับสถิติ</div>' + iso('มูลค่าของ', valBoxes);
-      const f = v => { if (v == null) return '—'; const r = Math.round(v) || 0; return (r >= 0 ? '+' : '') + r.toLocaleString(); };
-      const f2 = v => v == null ? '—' : (v >= 0 ? '+' : '') + v.toFixed(1) + '%';
-      const hm = ms => { const m = Math.floor(ms / 60000); return Math.floor(m / 60) + ' ชม. ' + (m % 60) + ' นาที'; };
-      const w = stRate(600000), a2 = stRate(0), nowv = st.now;
-      const net = nowv && st.g0 != null ? nowv.g - st.g0 : 0, hunt = net + st.spent + (st.warp || 0) + (st.death || 0) - S.sold;
-      const dur = h => { if (!(h > 0) || !isFinite(h)) return null; const m = Math.round(h * 60); if (m < 1) return 'ไม่ถึง 1 นาที'; if (m >= 2880) return 'มากกว่า 2 วัน'; const H = Math.floor(m / 60), M = m % 60; return (H ? H + ' ชม. ' : '') + (M || !H ? M + ' นาที' : '').trim(); };
+  const statBody = () => {   // หน้าสถิติ: ช่วงเวลา → ตัวเลขหลัก → รายละเอียด → มูลค่าไอดี
+      const st = S.st, T = S.stTab || (st && st.now ? 'run' : 'd0'), f = v => { if (v == null) return '—'; const r = Math.round(v) || 0; return (r >= 0 ? '+' : '') + r.toLocaleString(); }, f2 = v => v == null ? '—' : (v >= 0 ? '+' : '') + v.toFixed(1) + '%';
+      const hm = ms => { const m = Math.floor(ms / 60000); return Math.floor(m / 60) + ' ชม. ' + (m % 60) + ' นาที'; }, p = GM() && GM().player;
       const card = (inner, bc) => '<div style="background:' + C.box + ';border:1px solid ' + (bc || C.line) + ';border-radius:11px;padding:8px 10px;margin-bottom:8px">' + inner + '</div>';
-      const xpCard = (ic, name, col, pct, r10, rAll) => { const r = rAll, t = pct != null && r > 0.05 ? dur((100 - pct) / r) : null;
-        return card('<div style="display:flex;align-items:center;gap:6px"><span style="font-size:16px">' + ic + '</span><b style="color:' + col + ';font-size:16px">' + name + '</b><span style="margin-left:auto;font-weight:700">' + (pct == null ? '—' : pct.toFixed(2) + '%') + '</span></div>' +
-          '<div style="height:6px;border-radius:3px;background:#0d1124;margin:6px 0 4px;overflow:hidden"><div style="height:100%;width:' + Math.max(0, Math.min(100, pct || 0)) + '%;background:linear-gradient(90deg,' + col + '99,' + col + ')"></div></div>' +
-          '<div style="display:flex;justify-content:space-between;font-size:15px"><span style="color:' + C.dim + '">เลเวลอัพอีก</span><b style="color:' + (t ? '#fff' : C.dim) + '">' + (t ? '⏱ ' + t : 'กำลังคำนวณ…') + '</b></div>' +
-          '<div style="display:flex;justify-content:space-between;font-size:14px;color:' + C.dim + ';margin-top:3px"><span>ต่อชม. (เฉลี่ยตั้งแต่เริ่ม)</span><b style="color:#e8eaf6">' + f2(rAll) + '</b></div>', col + '55'); };
-      const line = (ic, l, v, c) => '<div style="display:flex;align-items:center;gap:7px;margin:5px 0;font-size:15px"><span style="width:18px;text-align:center">' + ic + '</span><span style="color:' + C.dim + '">' + l + '</span><b style="margin-left:auto;color:' + (c || (v > 0 ? '#5ed39a' : v < 0 ? '#ff8f8f' : '#e8eaf6')) + '">' + f(v) + '</b></div>';
-      return iso('มูลค่าไอดี', valTotalBox) + '<div style="height:8px"></div>' + card('<div style="display:flex;align-items:center"><span style="color:' + C.dim + ';font-size:15px">⏳ เวลารัน</span><b style="margin-left:auto;font-size:17px">' + hm(st.run) + '</b></div>' +
-          '<div style="display:flex;align-items:center;margin-top:5px"><span style="color:' + C.dim + ';font-size:15px">💰 เงิน/ชม. <span style="font-size:13px">(เฉลี่ยตั้งแต่เริ่ม)</span></span><b style="margin-left:auto;font-size:17px;color:' + ((a2 && a2.g) >= 0 ? '#ffd873' : '#ff8f8f') + '">' + f(a2 && a2.g) + '</b></div>' +
-          '') +
-        xpCard('⭐', 'Base EXP', '#8ea2ff', nowv ? nowv.ep : null, w && w.e, a2 && a2.e) +
-        xpCard('💼', 'Job EXP', '#c792ff', nowv ? nowv.jp : null, w && w.j, a2 && a2.j) +
-        card('<div style="font-size:15px;font-weight:700;margin-bottom:2px">📒 รายรับ-รายจ่าย (ตั้งแต่เริ่ม)</div>' +
-          line('🎁', 'หีบ/เควส/รางวัล', hunt) + line('🛒', 'ขายของ', S.sold) + line('🧪', 'ค่าซ่อม/ต้มยา/ซื้อยา', -st.spent) + line('🌀', 'ค่าวาร์ป' + (st.warpN ? ' (' + st.warpN + ' ครั้ง)' : ''), -(st.warp || 0)) + line('💀', 'เสียตอนตาย' + (st.deathN ? ' (' + st.deathN + ' ครั้ง)' : ''), -(st.death || 0)) +
-          '<div style="border-top:1px dashed ' + C.line + ';margin:6px 0 4px"></div>' +
-          '<div style="display:flex;align-items:center;font-size:16px"><span>💎 เงินสุทธิ</span><b style="margin-left:auto;font-size:18px;color:' + (net >= 0 ? '#ffd873' : '#ff8f8f') + '">' + f(net) + '</b></div>') +
-        iso('มูลค่าของ', valBoxes) +
-        '<div style="text-align:right;margin-top:6px"><span data-a="strst" style="cursor:pointer;color:' + C.dim + ';border:1px solid ' + C.line + ';border-radius:8px;padding:3px 10px;font-size:15px">รีเซ็ตสถิติ</span></div>';
-  };
+      const line = (ic, l, v, c) => '<div style="display:flex;align-items:center;gap:7px;margin:5px 0;font-size:15px"><span style="width:18px;text-align:center">' + ic + '</span><span style="color:' + C.dim + '">' + l + '</span><b style="margin-left:auto;color:' + (c || (v > 0 ? '#5ed39a' : v < 0 ? '#ff8f8f' : '#e8eaf6')) + '">' + (typeof v === 'string' ? v : f(v)) + '</b></div>';
+      const seg = '<div style="display:flex;gap:3px;padding:3px;margin:0 0 8px;background:' + C.bg2 + ';border:1px solid ' + C.line + ';border-radius:10px">' + [['run', 'รอบนี้'], ['d0', 'วันนี้'], ['d1', 'เมื่อวาน'], ['d7', '7 วัน']].map(([k, t]) => '<button data-a="sttab" data-v="' + k + '" style="flex:1;min-width:0;padding:6px 2px;border:0;border-radius:8px;background:' + (T === k ? C.blue : 'transparent') + ';color:' + (T === k ? '#0b1030' : C.dim) + ';font-weight:' + (T === k ? 700 : 400) + ';font-size:14.5px;cursor:pointer">' + t + '</button>').join('') + '</div>';
+      let h = seg;
+      if (T !== 'run') { const o = dySum(T === 'd0' ? [0, 0] : T === 'd1' ? [1, 1] : [0, 6]);
+        h += o.run > 0 ? card(line('⏳', 'เวลารัน', hm(o.run), '#e8eaf6') + line('💎', 'เงินสุทธิ', o.g) + line('💰', 'เงินเฉลี่ยต่อชั่วโมง', o.run > 6e4 ? o.g / (o.run / 36e5) : null, '#ffd873') + line('⭐', 'Base EXP ที่ได้', f2(o.e), '#8ea2ff') + line('💼', 'Job EXP ที่ได้', f2(o.j), '#c792ff') + line('🛒', 'ขายของให้ลุง', o.sold) + (o.mail > 0 ? line('✉', 'รับจากจดหมาย <span style="font-size:13px">(รวมเงินขายตลาด)</span>', o.mail) : '') + line('💀', 'ตาย', o.d + ' ครั้ง', o.d ? '#ff8f8f' : '#e8eaf6') + '<div style="font-size:13px;color:' + C.dim + '">EXP: 100% = 1 เลเวล · นับเฉพาะตอนบอทรัน</div>') : card('<div style="color:' + C.dim + '">' + (T === 'd1' ? 'เมื่อวานไม่ได้รันบอท (หรือยังไม่ได้เริ่มเก็บ)' : 'ยังไม่มีข้อมูล · เริ่มบอทแล้วจะเริ่มเก็บให้') + '</div>');
+        h += card(dyChart()); }
+      else if (!st || !st.now) h += card('<div style="color:' + C.dim + '">กด "เริ่มบอท" เพื่อเริ่มนับสถิติรอบนี้</div>');
+      else { const w = stRate(600000), a2 = stRate(0), nowv = st.now, net = st.g0 != null ? nowv.g - st.g0 : 0, other = net + st.spent + (st.warp || 0) + (st.death || 0) + (st.mkdep || 0) - (st.mail || 0) - S.sold;
+        const dur = x => { if (!(x > 0) || !isFinite(x)) return null; const m = Math.round(x * 60); if (m < 1) return 'ไม่ถึง 1 นาที'; if (m >= 2880) return 'มากกว่า 2 วัน'; const H = Math.floor(m / 60), M = m % 60; return (H ? H + ' ชม. ' : '') + (M || !H ? M + ' นาที' : '').trim(); };
+        let jm = 0; try { jm = +NC.jobMax(p) || 0; } catch (e) { } jm = jm || +((p && JOBS()[p.job]) || {}).maxJob || 0;
+        const xpCard = (ic, name, col, pct, r10, rAll, full) => { const r = r10 != null ? r10 : rAll, t = !full && pct != null && r > 0.05 ? dur((100 - pct) / r) : null;
+          return card('<div style="display:flex;align-items:center;gap:6px"><span style="font-size:16px">' + ic + '</span><b style="color:' + col + ';font-size:16px">' + name + '</b><span style="margin-left:auto;font-weight:700">' + (full ? 'เต็มแล้ว' : pct == null ? '—' : pct.toFixed(2) + '%') + '</span></div>' + (full ? '' :
+            '<div style="height:6px;border-radius:3px;background:#0d1124;margin:6px 0 4px;overflow:hidden"><div style="height:100%;width:' + Math.max(0, Math.min(100, pct || 0)) + '%;background:linear-gradient(90deg,' + col + '99,' + col + ')"></div></div>' +
+            '<div style="display:flex;justify-content:space-between;font-size:15px"><span style="color:' + C.dim + '">เลเวลอัพอีก</span><b style="color:' + (t ? '#fff' : C.dim) + '">' + (t ? '⏱ ' + t : 'กำลังคำนวณ…') + '</b></div>' +
+            '<div style="display:flex;justify-content:space-between;font-size:14px;color:' + C.dim + ';margin-top:3px"><span>ต่อชม. (' + (r10 != null ? '10 นาทีล่าสุด' : 'เฉลี่ยตั้งแต่เริ่ม') + ')</span><b style="color:#e8eaf6">' + f2(r) + '</b></div>'), col + '55'); };
+        h += card(line('⏳', 'เวลารัน', hm(st.run), '#e8eaf6') + line('💰', 'เงิน/ชม. <span style="font-size:13px">(เฉลี่ยตั้งแต่เริ่ม)</span>', a2 ? a2.g : null, (a2 && a2.g) >= 0 ? '#ffd873' : '#ff8f8f') + line('💀', 'ตาย', (st.d || 0) + ' ครั้ง', st.d ? '#ff8f8f' : '#e8eaf6')) +
+          xpCard('⭐', 'Base EXP', '#8ea2ff', nowv.ep, w && w.e, a2 && a2.e, !!p && +p.lv >= lvMax()) + xpCard('💼', 'Job EXP', '#c792ff', nowv.jp, w && w.j, a2 && a2.j, !!p && jm > 0 && +p.jobLv >= jm) +
+          card('<div style="font-size:15px;font-weight:700;margin-bottom:2px">📒 รายรับ-รายจ่าย</div>' + line('🛒', 'ขายของให้ลุง', S.sold) + (st.mail > 0 ? line('✉', 'รับจากจดหมาย <span style="font-size:13px">(รวมเงินขายตลาด)</span>', st.mail) : '') + line('🎁', 'อื่นๆ <span style="font-size:13px">(เงินดรอป เควส หีบ)</span>', other) + line('🧪', 'ค่าซ่อม/ต้มยา/ซื้อยา', -st.spent) + line('🌀', 'ค่าวาร์ป' + (st.warpN ? ' (' + st.warpN + ' ครั้ง)' : ''), -(st.warp || 0)) + (st.mkdep ? line('⚖️', 'มัดจำตลาด', -st.mkdep) : '') + line('💀', 'เสียตอนตาย' + (st.deathN ? ' (' + st.deathN + ' ครั้ง)' : ''), -(st.death || 0)) +
+            '<div style="border-top:1px dashed ' + C.line + ';margin:6px 0 4px"></div><div style="display:flex;align-items:center;font-size:16px"><span>💎 เงินสุทธิ</span><b style="margin-left:auto;font-size:18px;color:' + (net >= 0 ? '#ffd873' : '#ff8f8f') + '">' + f(net) + '</b></div>') +
+          '<div style="text-align:right;margin:-2px 0 8px"><span data-a="strst" style="cursor:pointer;color:' + (stArm() ? '#ffb0b8' : C.dim) + ';border:1px solid ' + (stArm() ? '#a04050' : C.line) + ';border-radius:8px;padding:3px 10px;font-size:14px">' + (stArm() ? 'กดอีกครั้งเพื่อล้างรอบนี้' : 'เริ่มนับรอบนี้ใหม่') + '</span></div>'; }
+      return iso('สถิติ', () => h) + iso('มูลค่าไอดี', valTotalBox); };
+  const stArm = () => Date.now() - (S.stArm || 0) < 4000;
   const logBody = () => '<div style="display:flex;gap:6px;margin-bottom:6px">' + btnS('logcopy', '📋 คัดลอกล็อก') + '</div>' + (S.logOut ? '<div style="color:#ffd27a;font-size:14px;margin-bottom:4px">⚠ คัดลอกอัตโนมัติไม่ได้ · กดช่องแล้ว Ctrl+A → Ctrl+C</div><textarea readonly data-logbox="1" style="width:100%;height:120px;box-sizing:border-box;background:' + C.bg2 + ';color:#e8eaf6;border:1px solid ' + C.line + ';border-radius:8px;font-size:12px;margin-bottom:6px">' + S.logOut.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</textarea>' : S.logMsg ? '<div style="color:' + C.green + ';font-size:14px;margin-bottom:4px">' + S.logMsg + '</div>' : '') +
       '<div data-keep="log" style="max-height:380px;overflow:auto;border-radius:10px;background:#10152b">' + logHtml() + '</div>';   // เนื้อหา Log (เดิมคือแท็บ Log)
   // ไอคอนเส้น (SVG) ตัวกลาง: x · plus · up · down · ใช้แทนตัวอักษร ✕ ＋ ▴ ที่ในหน้าเกมโดนเปลี่ยนเป็นไอคอนอื่น/แสดงเพี้ยน (v1.48.194)
@@ -5480,7 +5501,7 @@
         nt('ต้มเมื่อถูกกว่าซื้อ ไม่งั้นซื้อไซส์เดียวกันแทน · ต้มไม่ครบก็ซื้อส่วนที่ขาด', 'ซื้อแค่ให้ครบจำนวนที่ตั้ง', 'เงินไม่พอซื้อให้ครบ → ซื้อยาเล็กสองสีเท่ากันเท่าที่มีเงิน เหลือค่าวาร์ปกลับไว้'))) },
     { id: 'gearAuto', ico: '⚔️', nm: 'ใส่ของอัตโนมัติ', fn: () => { const g = GM(), p = g && g.player, line = p ? myLine(p) : null; return iso('ใส่ของอัตโนมัติ', () => box('⚔️', 'ใส่ของอัตโนมัติ', '#6c8cff', row('🔄 ใส่ชิ้นที่ดีกว่าเอง (ตอนกลับค่าย)', tog('gearAuto')) + row('🧩 คิดโบนัสเซ็ตด้วย', tog('gearSets')) + row('📦 เก็บชิ้นเซ็ตเข้าคลัง (ไม่ขาย)', tog('gearKeepSet')) + (cfg.gearKeepSet ? row('<span style="color:' + C.dim + '">· รวมเซ็ตสายอื่นด้วย (เช่น เซ็ตที่ถอดออก)</span>', tog('gearKeepAllLines')) : '') +
           nt('เทียบทั้งชุด (ดาเมจ 75% · อึด 25%) ดีขึ้น ≥ 2% ถึงเปลี่ยน', 'เก็บเซ็ต: ' + (cfg.gearKeepSet ? (cfg.gearKeepAllLines ? 'ทุกสาย' : 'เฉพาะสาย' + (LINE_TH[line] || '-')) + ' · ตัวซ้ำเก็บแค่ตัวดีสุด' : 'ปิด (ขายร้าน)'), 'ไม่แตะแฟชั่นและของติดตัว') + '<div style="display:flex">' + btnS('gearnow', '⚔️ จัดชุดตอนนี้ (จากกระเป๋า)') + '</div>')); } },
-    { id: 'hot', ico: '🔥', nm: 'ของขายดี', fn: () => iso('ของขายดี', () => box('🔥', 'ของขายดี', '#ff9f6b', row('🔥 ติดไอคอนของที่ขายดีในตลาด', tog('hotBadge')) + (cfg.hotBadge ? row('<span style="color:' + C.dim + '">· ขายได้อย่างน้อย (ชิ้น)</span>', inp('hotSales', 60)) + row('<span style="color:' + C.dim + '">· ภายใน</span>', sel('hotRange', ['24 ชม.', '7 วัน', '30 วัน'])) : ''))) },
+    { id: 'hot', ico: '🔥', nm: 'ของขายดี', fn: () => iso('ของขายดี', () => box('🔥', 'ของขายดี', '#ff9f6b', row('🔥 ติดไอคอนของที่ขายดีในตลาด', tog('hotBadge')) + (cfg.hotBadge ? row('<span style="color:' + C.dim + '">· ขายได้อย่างน้อย (ชิ้น)</span>', inp('hotSales', 60)) + row('<span style="color:' + C.dim + '">· ภายใน</span>', sel('hotRange', ['24 ชม.', '7 วัน', '30 วัน'])) : '') + '<div style="font-size:13.5px;color:' + C.dim + '">แค่บอกให้รู้ว่าขายง่าย ไม่มีผลกับที่บอทเก็บหรือขาย</div>')) },
     { id: 'hov', ico: '🔎', nm: 'ชี้ดูราคา', fn: () => iso('ชี้ดูราคา', () => box('🔎', 'ชี้ไอเทมแล้วดูราคา', '#7fd8ff', row('🛒 โชว์ราคาตลาดใต้การ์ด', tog('hotPrice')) + row('🔎 กดปุ่มเพื่อเปิดตลาดชิ้นนั้น', tog('mktHot')) + (cfg.mktHot ? row('<span style="color:' + C.dim + '">· ปุ่ม (กดที่ช่องเพื่อเปลี่ยน)</span>', '<span data-a="mkcap" style="cursor:pointer;min-width:110px;text-align:center;padding:5px 10px;border-radius:8px;border:1px solid ' + (S.keyCap ? '#e8b64a' : C.line) + ';background:' + (S.keyCap ? '#3a3220' : C.box) + ';color:' + (S.keyCap ? '#ffd27a' : '#e8eaf6') + ';font-size:16px">' + (S.keyCap ? 'กดปุ่มที่ต้องการ… (Esc ยกเลิก)' : String(cfg.mktKey || 'ยังไม่ตั้ง').replace(/[<>&]/g, '')) + '</span>') : '') + '<div style="font-size:13.5px;color:' + C.dim + '">แค่เปิดให้ดู ไม่ซื้อไม่ขายเอง</div>')) },
     { id: 'gearBody', ico: '👕', nm: 'ที่สวมอยู่และเซ็ต', fn: gearBody },
     { id: 'stat', ico: '📊', nm: 'สถิติ', fn: statBody },
@@ -5922,7 +5943,8 @@
     if (a === 'gearnow') { if (S.busy) { log('อุปกรณ์: บอทกำลังทำงานอื่นอยู่ ลองใหม่อีกครั้ง'); return; } S.busy = true; try { const n = await autoEquip(GM(), false); if (!n) log('อุปกรณ์: ชุดที่ใส่อยู่ดีที่สุดแล้ว (จากของในกระเป๋า)'); S.hintT = 0; } catch (e) { log('อุปกรณ์: ผิดพลาด ' + (e && e.message)); } finally { S.busy = false; ui(); } return; }
     if (a === 'scopy') { const c = setEncode(); let ok = false; try { await navigator.clipboard.writeText(c); ok = true; } catch (er) { } S.scodeIn = ok ? '' : c; S.scodeMsg = ok ? '✅ คัดลอกรหัสตั้งค่าแล้ว (' + setKeys().length + ' ค่า) ไปวางในหน้าต่างอื่นได้เลย' : '⚠ คัดลอกอัตโนมัติไม่ได้ · รหัสอยู่ในช่องด้านล่าง กด Ctrl+A แล้ว Ctrl+C'; ui(); return; }
     if (a === 'spaste') { const o = setDecode(S.scodeIn); if (!o) { S.scodeMsg = '❌ รหัสไม่ถูกต้อง (ต้องขึ้นต้นด้วย NCS1:)'; ui(); return; } const n = setApply(o); S.scodeIn = ''; S.scodeMsg = '✅ ใช้รหัสแล้ว ตั้งค่า ' + n + ' ค่า'; log('นำเข้ารหัสตั้งค่า ' + n + ' ค่า'); ui(); return; }
-    if (a === 'strst') { stReset(); ui(); return; }
+    if (a === 'strst') { if (!stArm()) { S.stArm = Date.now(); setTimeout(() => ui(), 4100); } else { S.stArm = 0; stReset(); } ui(); return; }
+    if (a === 'sttab') { S.stTab = ab.dataset.v; ui(); return; }
     if (a === 'logcopy') { const c = logText(); let ok = false; try { await navigator.clipboard.writeText(c); ok = true; } catch (er) { } S.logOut = ok ? '' : c; S.logMsg = ok ? '✅ คัดลอกล็อก ' + S.log.length + ' บรรทัดแล้ว วางส่งได้เลย' : ''; ui(); return; }
     if (a === 'measop') { S.measOpen = !S.measOpen; ui(); return; }
     if (a === 'logx') { const ln = S.log[+ab.dataset.i]; if (ln) { if (!S.logExp) S.logExp = new Set(); if (S.logExp.has(ln)) S.logExp.delete(ln); else S.logExp.add(ln); ui(); } return; }
@@ -6007,7 +6029,7 @@
       S.runClickAt = Date.now(); log('กดปุ่ม: ' + (S.running ? 'หยุด' : 'เริ่ม') + 'บอท');
       S.running = !S.running; S.status = S.running ? 'เริ่มทำงาน' : 'หยุด'; if (S.running) { S.runAt = Date.now(); S.runDeaths = 0; S.lastRun = 0; } else if (S.runAt) S.lastRun = Date.now() - S.runAt; log(S.running ? 'เริ่มบอท' : 'หยุดบอท (รันไป ' + hms(S.lastRun) + ' · ตาย ' + (S.runDeaths || 0) + ' ครั้ง)');
       if (!S.running) { S.abort = true; if (S.st) { const v = curVals(); S.st.stop = v; } try { bossBackNow(); } catch (e) { } ui(); return; }   // ถ้างานเดิมยังค้างแล้วเขียนค่าทับ ตัวเช็ก 10 วิ (ตอนหยุด) คืนให้อีกรอบ
-      if (!S.st) stReset(); else { const v = curVals(); if (v && S.st.stop && S.st.g0 != null) { S.st.off.g += v.g - S.st.stop.g; S.st.off.e += v.e - S.st.stop.e; S.st.off.j += v.j - S.st.stop.j; } S.st.last = Date.now(); }
+      if (!S.st || (S.st.ck && charKey() && S.st.ck !== charKey())) stReset(); else { const v = curVals(); if (v && S.st.stop && S.st.g0 != null) { S.st.off.g += v.g - S.st.stop.g; S.st.off.e += v.e - S.st.stop.e; S.st.off.j += v.j - S.st.stop.j; } S.st.last = Date.now(); }
       ui();
       if (S.busy) { S.status = 'รอขั้นตอนเดิมหยุดก่อน…'; ui(); }
       for (let i = 0; i < 40 && S.busy; i++) await new Promise(r => setTimeout(r, 250));
@@ -6266,6 +6288,7 @@
   setInterval(() => { try { if (S.running) aheadTick(); } catch (e) { } }, 5000);
   // ---- มีอะไรใหม่
   const NEWS = [
+    ['0.0.15', '31 ธ.ค. 2026', ['📊 สถิติแยกวันนี้ เมื่อวาน 7 วัน พร้อมกราฟเงินต่อวัน และไม่หายตอนรีเฟรชแล้ว', '"เลเวลอัพอีก" คิดจาก 10 นาทีล่าสุด ย้ายแมพแล้วเวลาตรงขึ้น', '💎 มูลค่าไอดีไม่ขึ้น ~0 ค้างแล้ว กดที่แถวเพื่อดูรายชิ้นได้', 'แยกเงินที่รับจากจดหมายออกจากเงินดรอป']],
     ['0.0.14', '31 ธ.ค. 2026', ['⚖️ ฝากขายตลาด: บอทตั้งราคาให้เอง ไม่ตัดราคาตัวเอง ไม่ถอนหนีราคาหลอก เสียมัดจำต่อชิ้นไม่เกิน 6%', 'ขายเฉพาะของ 💰 ที่บอทเก็บไว้ขาย ของที่คุณฝากเองไม่แตะ', 'ช่องวางมีจำกัด เลือกชิ้นที่กำไรดีและขายออกจริงก่อน', 'ดูได้ว่าขายตลาดได้เท่าไร เสียภาษีและมัดจำเท่าไร', '🔎 ชี้ไอเทมแล้วบอกว่าบอทจะเก็บไว้ขายหรือขายลุง', '🆕 มีเวอร์ชันใหม่จะบอกตอนย่อแผงด้วย และอัปเดตภายใน 5 นาที']],
     ['0.0.13', '31 ธ.ค. 2026', ['ขยะ ×1.5 ไม่พาไปแมพเวลต่ำแล้ว ไปเฉพาะแมพที่ได้ EXP 70% ขึ้นไปของแมพดีสุดของเรา ปรับตามเลเวลเอง', 'บอกก่อนเปิดว่าจะใช้เวลากี่ชั่วโมง ได้กี่เหรียญ', 'เวลตันแล้วบอทเลิกดู EXP ไปแมพที่ได้เงินดีสุดแทน', 'แถบรูดขายวัสดุมีป้ายบอกสองปลาย และเตือนถ้าจะหาของนานไป']],
     ['0.0.12', '31 ธ.ค. 2026', ['💰 แท็บ "ขยะ ×1.5" ในหน้าเลือกแมพ บอกว่าบอทจะไปแมพไหนก่อนหลัง และของชนิดไหนไปไม่ได้เพราะอะไร', '📦 หน้าราคาวัสดุมีรูปของจากเกมแล้ว', 'หน้าประหยัดพลังงานใช้คำที่เข้าใจง่ายขึ้น']],
@@ -6289,7 +6312,7 @@
     NWE.style.display = 'block'; NWE.scrollTop = 0; newsPlace(); };
   { const nv = setInterval(() => { try { if (localStorage.getItem(NEWS_KEY) === BOT_VER) { clearInterval(nv); return; } if (DK.on || !(GM() && GM().player) || inLobby() || document.hidden || !root.isConnected) return; clearInterval(nv); newsOpen(); } catch (e) { clearInterval(nv); } }, 3000);
     window.addEventListener('storage', e => { if (e.key === NEWS_KEY && e.newValue === BOT_VER && NWE) NWE.style.display = 'none'; }); }
-  window.__ncBot = { mkCands, mkOdds, mkComp, mkMeta, mSold, mkGate, mkOpenNote, updMin, botUpdGo, capped, jnGo, jnLow, jnEst, coinPer, JNx: JN, jnPlan, mtWeek, mpJunk, fixKeep, fltRule, noSell, iconOf, judge, MV, mvCalc, mvFetch, mvOf, CH, markOf, botWhy, reviewList, reviewRun, soldList, fltImport, noteBar, reTxt, wkLast, mkPrice, mkRef, cfgDef: DEF, wkInfo, wkTxt, salePct, saleCap, BB, dList, dwOpen, loginUp, needUser, netGap, matCtx, JN, jnScan, jnRank, jnShould, mtLeft, mtCap, mtPct, mwOpen, NET, netTick, nReload, canGo, fleeOrder, fleeNextTxt, potWhyRaw, potFloor, buyPots, doSell, retWhy2: retWhy, FL, fleeWatch, fleeWhy, fleeTxt, fleeMaps, fleeSpot, BM: bossMapSet, tick, tabBody, openPlanner, planPull, aheadTick, freeResetPass, laneGift, newsOpen, applyPlan, PDget: () => PD, recalc, stReal, atkSig, scoreMaps, rankCtx, recBox, mpOpen, ST, ML, mailTick, retWhy, DK, ID, verifyUp, darkEnter, darkExit, idleStep, deadMove, autoCfg, acApply, setEncode, setApply, setDecode, BOSS, DG, DGR, dgRingEnsure, PC, WD: wdState, stageWarp, logGet: () => S.log, logAdd: log, FAST, dbgOn: () => (DBGX = {}), dbgGet: () => DBGX, planCompare, leafPaths, selfTest, freeResetPass, planPhases, pickBar, planBuilds, pathLv, aoeCap, resetCheck, evalCtx: (...a) => DPS.evalCtx(...a), skBest, planRun, planPath, planScore, planMids, baseWeapons, skAuto, shopWin, buyPots, mkPass, mkPlan, sellMatsDirect, mktBuyPass, wearSetPass, ownLive, mktBuyOne, sellSeeds, matPut, matTake, bkkDay, pickAllMobs, sellKits, MS, measSum, DPS, elOf, myAtk, scanAllMaps, readVitals, mapSwitch, recMaps, fltVerdict, fltKeep, fltCount, travel, stReset, stSample, parseXp, cfg, S, tick, warp, campCycle, readState, here, doSell, doBrew, doRepair, readDur, autoEquip, keepPass, valScan, gearPlan, mktScan, huntCheck, applyLowPower };
+  window.__ncBot = { DY, dyGet, dySum, dyKey, dySave, stKeep, valReady, valSig, valDue, statBody, mkCands, mkOdds, mkComp, mkMeta, mSold, mkGate, mkOpenNote, updMin, botUpdGo, capped, jnGo, jnLow, jnEst, coinPer, JNx: JN, jnPlan, mtWeek, mpJunk, fixKeep, fltRule, noSell, iconOf, judge, MV, mvCalc, mvFetch, mvOf, CH, markOf, botWhy, reviewList, reviewRun, soldList, fltImport, noteBar, reTxt, wkLast, mkPrice, mkRef, cfgDef: DEF, wkInfo, wkTxt, salePct, saleCap, BB, dList, dwOpen, loginUp, needUser, netGap, matCtx, JN, jnScan, jnRank, jnShould, mtLeft, mtCap, mtPct, mwOpen, NET, netTick, nReload, canGo, fleeOrder, fleeNextTxt, potWhyRaw, potFloor, buyPots, doSell, retWhy2: retWhy, FL, fleeWatch, fleeWhy, fleeTxt, fleeMaps, fleeSpot, BM: bossMapSet, tick, tabBody, openPlanner, planPull, aheadTick, freeResetPass, laneGift, newsOpen, applyPlan, PDget: () => PD, recalc, stReal, atkSig, scoreMaps, rankCtx, recBox, mpOpen, ST, ML, mailTick, retWhy, DK, ID, verifyUp, darkEnter, darkExit, idleStep, deadMove, autoCfg, acApply, setEncode, setApply, setDecode, BOSS, DG, DGR, dgRingEnsure, PC, WD: wdState, stageWarp, logGet: () => S.log, logAdd: log, FAST, dbgOn: () => (DBGX = {}), dbgGet: () => DBGX, planCompare, leafPaths, selfTest, freeResetPass, planPhases, pickBar, planBuilds, pathLv, aoeCap, resetCheck, evalCtx: (...a) => DPS.evalCtx(...a), skBest, planRun, planPath, planScore, planMids, baseWeapons, skAuto, shopWin, buyPots, mkPass, mkPlan, sellMatsDirect, mktBuyPass, wearSetPass, ownLive, mktBuyOne, sellSeeds, matPut, matTake, bkkDay, pickAllMobs, sellKits, MS, measSum, DPS, elOf, myAtk, scanAllMaps, readVitals, mapSwitch, recMaps, fltVerdict, fltKeep, fltCount, travel, stReset, stSample, parseXp, cfg, S, tick, warp, campCycle, readState, here, doSell, doBrew, doRepair, readDur, autoEquip, keepPass, valScan, gearPlan, mktScan, huntCheck, applyLowPower };
   { const dT = setInterval(() => { if (!(window.NC && NC.MAPS && GM())) return; clearInterval(dT); const ml = cfg.mapList || [];   // รายชื่อแมพที่โหลดไว้ก่อนเวอร์ชันนี้ไม่มีชั้นดัน → เติมให้เองไม่ต้องกดโหลดใหม่
       if (cfg.mapListD !== 4) { const L = buildMapList(); if (L) { cfg.mapList = L; cfg.mapListD = 4; save(); log('อัปเดตรายชื่อแมพจากข้อมูลเกม: ' + L.length + ' แมพ (ชั้นดัน/เหมือง ' + L.filter(x => x.d).length + ' ชั้น)'); ui(); }
         else if (ml.length && cfg.mapListD !== 2) { cfg.mapList = withDungeons(ml); cfg.mapListD = 2; save(); ui(); } } }, 2000); setTimeout(() => clearInterval(dT), 120000); }
