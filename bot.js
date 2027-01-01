@@ -27,7 +27,7 @@
   // ===== กันพังลามแบบโดมิโน: ส่วนไหนของแผงพัง → ขึ้นแค่กล่องเตือนตรงนั้น ส่วนอื่นและตัวบอทยังทำงานต่อ =====
   const ISO_ERR = {};
   const newsNew = () => { try { return localStorage.getItem('ncbx_news') !== BOT_VER; } catch (e) { return false; } };   // ยังไม่ได้เปิดอ่านของรุ่นนี้
-  const BOT_VER = '0.0.24';   // ต้องตรงกับ manifest.json (แสดงที่หัวแผง)
+  const BOT_VER = '0.0.25';   // ต้องตรงกับ manifest.json (แสดงที่หัวแผง)
   const iso = (name, fn) => { try { const r = fn(); return r == null ? '' : r; } catch (e) {
     const now = Date.now(), msg = (e && e.message) || String(e);
     if (!ISO_ERR[name] || now - ISO_ERR[name].t > 60000) { ISO_ERR[name] = { t: now, msg }; try { console.warn('[NightCamp BOT] ' + name + ':', e); } catch (x) { } }
@@ -1449,12 +1449,12 @@
   // หาชุดที่ดีที่สุด: เปลี่ยนทีละช่อง + ลองใส่ทั้งเซ็ตพร้อมกัน (โบนัสเซ็ตติดเมื่อใส่ ≥ 2 ชิ้น) · คะแนน = ดาเมจ 75% + ความอึด 25% เทียบกับชุดปัจจุบัน
   // ฝาก/เบิกคลัง: ออนไลน์ต้องผ่าน NC.invAct('gb:put|take:<uid>') → เกมส่ง {action:'store'} ให้เซิร์ฟ (online gear: storeAct) แล้วของย้ายเมื่อเซิร์ฟตอบ
   //   (NC.GEAR.deposit/withdraw ย้ายแค่ในหน้าเว็บ → snapshot ถัดไปของเซิร์ฟคืนของกลับกระเป๋า: บั๊กก่อน v1.19.36) · ออฟไลน์ใช้ของเดิม · เซิร์ฟรับเขียน 4 ครั้ง/วิ → เว้นจังหวะ
-  const storeMove = async (g, u, put) => { const G = GR(), p = g.player, inDst = () => (put ? G.store(p) : G.bag(p)).some(c => c.u === u);
+  const storeMove = async (g, u, put, fast) => { const G = GR(), p = g.player, inDst = () => (put ? G.store(p) : G.bag(p)).some(c => c.u === u);
     if (!(window.NC && NC.Online && NC.Online.enabled && NC.invAct)) return put ? G.deposit(g, u) : G.withdraw(g, u);
     if (!(put ? G.bag(p) : G.store(p)).some(c => c.u === u)) return 'gone';
     if (put && G.wornUids(p).has(u)) return 'worn'; if (put && G.store(p).length >= G.storeCap(p)) return 'storeFull'; if (!put && G.room && !G.room(p)) return 'bagFull';
     try { NC.invAct(g, 'gb:' + (put ? 'put' : 'take') + ':' + u, null); } catch (e) { return 'error'; }
-    const ok = await waitFor(inDst, 4000, 100); await sleep(280); return ok ? null : 'noAnswer'; };
+    const ok = await waitFor(inDst, 4000, fast ? 40 : 100); await sleep(fast && ok ? 30 : 280); return ok ? null : 'noAnswer'; };
   const canWear = (p, id) => { try { return !NC.canWield || NC.canWield(p, id) !== false; } catch (e) { return true; } };   // เกมเช็กอาชีพ/ชนิดอาวุธ/เลเวล (NC.canWield) · มีดคู่ของโจร → จอมเวทใส่ไม่ได้
   const gearPlan = (g, withStore) => {
     const G = GR(), p = g && g.player; if (!G || !p || !p.equip || !NC.derive || !NC.gearStats) return null;
@@ -1744,13 +1744,17 @@
     if (cand.length) { try { await mvFetch(cand.map(x => 'item:' + x.c.id)); } catch (e) { } if (cand.every(x => judge(x.c).st === 'wait')) return null; }
     for (const { c, mk } of cand) { const j = judge(c), o = { c, why: j.why, own: !mk, mk, v: j.v || 0 }; (j.st === 'wait' ? out.unknown : j.st === 'ok' ? out.keep : out.take).push(o); }
     return out; };
+  // สถานะขายชิ้นที่ยืนยัน (โชว์ในหน้า 💎) · S.rvP = { on, st, i, n }
+  const rvStep = (st, i, n) => { const P = S.rvP = Object.assign(S.rvP || {}, { on: 1, st, i, n }), now = Date.now(); S.status = rvTxt(); if (i === 1 || i === n || now - (P.ut || 0) > 350) { P.ut = now; ui(); } };
+  const rvTxt = () => { const P = S.rvP; return !P || !P.on ? '' : P.st === 'walk' ? '⏳ กำลังเดินไปหาลุงโกโก้' : (P.st === 'take' ? '⏳ กำลังเบิกจากคลัง ' : '⏳ กำลังขาย ') + P.i + '/' + P.n; };
   const reviewRun = async (g, sel) => { const G = GR(), p = g.player, W = botWhy(), day = bkkDay(); let take, checked = 0;
     if (sel) { const by = new Map(G.store(p).map(c => [String(c.u), c])); take = sel.map(u => by.get(String(u))).filter(c => c && !fixKeep(p, c)).map(c => ({ c, why: 'คุณกดยืนยัน' })); checked = sel.length; }
     else { const R = await reviewList(false); if (!R) { log('🔄 คัดกรองคลัง: ดึงราคาไม่ได้ → ลองใหม่รอบหน้า'); return 0; } checked = R.take.length + R.keep.length + R.unknown.length;
       for (const x of R.keep) { W[x.c.u] = { k: 'sell', v: x.v }; } take = R.take.filter(x => { if (x.mk.k === 'wait') return true; const w = W[x.c.u] = W[x.c.u] || { k: 'sell', v: x.v }; if (w.day !== day) { w.bad = (w.bad || 0) + 1; w.day = day; } return w.bad >= 3; }); if (!cfg.sellEquip) take = []; }
-    let n = 0; for (const x of take) { const r = await storeMove(g, x.c.u, false); if (r === 'bagFull') { log('🔄 กระเป๋าอุปกรณ์เต็ม → เบิกที่เหลือรอบหน้า'); break; }
-      if (!r) { n++; keepUnmark(x.c.u); (S.sellWhy = S.sellWhy || new Map()).set(String(x.c.u), { t: x.why, v: x.v || 0 }); log('🔄 เบิกออกมาขาย: ' + itName(x.c.id) + ' (' + x.why + ')'); } else log('🔄 เบิกไม่ได้: ' + itName(x.c.id) + ' (' + r + ')'); }
-    (cfg.reviewDay = cfg.reviewDay || {})[revKey()] = { day, t: Date.now(), n, checked, all: !!sel }; save(); if (sel) { S.rvPrev = null; S.rvOff = null; } return n; };
+    // v0.0.25: ชิ้นที่ยืนยันเอง = เบิกต่อทันทีที่เกมตอบ · เกมไม่ตอบ = รอแล้วลองชิ้นนั้นใหม่ และใช้จังหวะเดิมจนจบ
+    let n = 0, fast = !!sel, i9 = 0; for (const x of take) { if (sel) rvStep('take', ++i9, take.length); let r = await storeMove(g, x.c.u, false, fast); if (r === 'noAnswer' && fast) { fast = false; await sleep(1500); r = G.bag(p).some(c => c.u === x.c.u) ? null : await storeMove(g, x.c.u, false); } if (r === 'bagFull') { log('🔄 กระเป๋าอุปกรณ์เต็ม → เบิกที่เหลือรอบหน้า'); break; }
+      if (!r) { n++; if (sel && S.rvP) S.rvP.out = n; keepUnmark(x.c.u); (S.sellWhy = S.sellWhy || new Map()).set(String(x.c.u), { t: x.why, v: x.v || 0 }); log('🔄 เบิกออกมาขาย: ' + itName(x.c.id) + ' (' + x.why + ')'); } else log('🔄 เบิกไม่ได้: ' + itName(x.c.id) + ' (' + r + ')'); }
+    if (!sel) { (cfg.reviewDay = cfg.reviewDay || {})[revKey()] = { day, t: Date.now(), n, checked, all: false }; save(); } else { const RD = (cfg.reviewDay = cfg.reviewDay || {}); RD[revKey()] = { day, t: Date.now(), n, checked, all: true }; } if (sel) { S.rvPrev = null; S.rvOff = null; } return n; };
   const rvSel = () => { const P = S.rvPrev; return P && P.take ? P.take.filter(x => !(S.rvOff && S.rvOff.has(String(x.c.u)))) : []; };
   // ดึงค่าตัวกรองจากบอทเดิม (คนละที่เก็บ แต่อยู่ในหน้าเกมเดียวกัน) · เฉพาะหมวดเก็บของ ค่าอื่นไม่แตะ
   const oldFlt = () => { try { const o = JSON.parse(localStorage.getItem('ncbot_cfg_v1') || 'null'); return o && o.fltPerV === 1 && Object.keys(o).some(k => /^fltK_/.test(k)) ? o : null; } catch (e) { return null; } };
@@ -2175,15 +2179,15 @@
   // เปิดหน้าแชนแนลเองเมื่อไร บอทอ่านให้ด้วย
   setInterval(() => { try { const w = chWin(); if (!w) { CHN.sig = ''; return; } if (CHN.sig) return; const R = chParse(w.innerText); if (!R.L.length) return; CHN.sig = '1'; if (Date.now() - CHN.at > 5000) { chProbe(); chLog(R); } } catch (e) { } }, 2000);
   // v0.0.21: ขายเฉพาะชิ้นที่ผู้ใช้กดยืนยันจากหน้าคัดของในคลัง · ไม่ตรวจของอื่น ไม่เปิดตลาด · เบิกจากคลัง → ขายลุง → ปิดร้าน
-  const rvSell = async sel => { S.reviewNow = 0; const g0 = readState().gold, near = async w => { const wk = w && btn(w, /พาเดินไปหาลุงโกโก้/); if (wk && /ต้องยืนใกล้/.test(txt(w))) { fire(wk); await waitFor(() => !/ต้องยืนใกล้/.test(txt(shopWin() || w)), 25000, 500); await sleep(500); } return shopWin(); };
+  const rvSell = async sel => { S.reviewNow = 0; S.rvP = { on: 1, st: 'walk', all: sel.length, sold: 0, out: 0, got: 0 }; const RP = S.rvP; const g0 = readState().gold, near = async w => { const wk = w && btn(w, /พาเดินไปหาลุงโกโก้/); if (wk && /ต้องยืนใกล้/.test(txt(w))) { fire(wk); await waitFor(() => !/ต้องยืนใกล้/.test(txt(shopWin() || w)), 25000, 500); await sleep(500); } return shopWin(); };
     try { S.status = 'ค่าย · ขายชิ้นที่ยืนยัน'; ui(); let w = await near(await openShop()); if (!w || /ต้องยืนใกล้/.test(txt(w))) { log('🔄 ขายชิ้นที่ยืนยันไม่ได้: เดินไม่ถึงลุงโกโก้ → กดใหม่อีกครั้ง'); return 0; }
-      const nOut = await reviewRun(GM(), sel), bag = () => new Map(GR().bag(GM().player).map(c => [String(c.u), c])), want = sel.map(String).filter(u => bag().has(u)); if (!want.length) { log('🔄 ไม่มีชิ้นที่เบิกออกมาขายได้' + (nOut ? '' : ' (อาจถูกล็อกหรือไม่อยู่ในคลังแล้ว)')); return 0; }
+      const nOut = RP.out = await reviewRun(GM(), sel), bag = () => new Map(GR().bag(GM().player).map(c => [String(c.u), c])), want = sel.map(String).filter(u => bag().has(u)); if (!want.length) { log('🔄 ไม่มีชิ้นที่เบิกออกมาขายได้' + (nOut ? '' : ' (อาจถูกล็อกหรือไม่อยู่ในคลังแล้ว)')); return 0; }
       await closeAll(); w = await near(await openShop()); if (!w) { log('🔄 เบิกออกมาแล้ว ' + want.length + ' ชิ้น แต่เปิดร้านไม่ได้ → ของอยู่ในกระเป๋า'); return 0; }
       const cat = btn(w, /^อุปกรณ์\s*\d+/), bs = u => [...(shopWin() || w).querySelectorAll('button[data-sellg]')].find(b => b.dataset.sellg === u && txt(b) === 'ขาย'); if (cat) { fire(cat); await waitFor(() => bs(want[0]), 1500, 80); }
-      let n = 0; for (const u of want) { const b = await waitFor(() => bs(u), 1500, 100), c = bag().get(u); if (!b || !c) continue; soldAdd(c); fire(b); if (await waitFor(() => !bag().has(u), 4000, 80)) n++; }
-      await waitFor(() => readState().gold !== g0, 3000, 200); await sleep(500); const got = Math.max(0, (readState().gold || 0) - (g0 || 0)); S.sold += got; S.sellTail = { until: Date.now() + 30000, g: readState().gold };
+      let n = 0, i = 0; for (const u of want) { rvStep('sell', ++i, want.length); const b = await waitFor(() => bs(u), 1500, 60), c = bag().get(u); if (!b || !c) continue; soldAdd(c); fire(b); if (await waitFor(() => !bag().has(u), 4000, 50)) { n++; RP.sold = n; } }
+      await waitFor(() => readState().gold !== g0, 3000, 200); await sleep(500); const got = Math.max(0, (readState().gold || 0) - (g0 || 0)); RP.got = got; RP.fin = 1; S.sold += got; S.sellTail = { until: Date.now() + 30000, g: readState().gold };
       log('🔄 ขายชิ้นที่ยืนยันแล้ว ' + n + '/' + sel.length + ' ชิ้น +' + got.toLocaleString() + (n < want.length ? ' · อีก ' + (want.length - n) + ' ชิ้นขายไม่ออก อยู่ในกระเป๋า' : '')); return n;
-    } finally { S.rvGo = null; } };
+    } finally { S.rvGo = null; await new Promise(r => setTimeout(r, 400)); let left = Math.max(0, RP.out - RP.sold); try { const SB = new Set(GR().bag(GM().player).map(c => String(c.u))); left = sel.filter(u => SB.has(String(u))).length; } catch (e) { } RP.on = 0; const k = revKey(); (cfg.reviewDay = cfg.reviewDay || {})[k] = Object.assign({ day: bkkDay(), checked: sel.length }, cfg.reviewDay[k], { t: Date.now(), all: true, res: { all: sel.length, sold: RP.sold, got: RP.got, left, fin: RP.fin || 0 } }); save(); ui(); } };
   // กดปุ่มขายตอนบอทหยุดอยู่: ล้างคำสั่งหยุดที่ค้างจากตอนกดหยุดบอท (เดิมไม่ล้าง → เริ่มขายแล้วยกเลิกตัวเองทันที หน้าต่างค้าง) · จบแล้วปิดหน้าต่างให้เสมอ
   const campDo = async (nm, f) => { S.abort = false; S.busy = true; ui(); try { await f(); } catch (e) { log(nm + ': ' + (e && e.message === 'STOP' ? 'หยุดตามคำสั่ง' : 'ผิดพลาด ' + (e && e.message))); } finally { const ab = S.abort; S.abort = false; try { await closeAll(); } catch (e) { } if (ab && !S.running) S.abort = true; S.busy = false; if (!S.running) S.status = 'หยุด'; ui(); } };
   const campCycle = async why => {
@@ -5434,7 +5438,12 @@
       (() => { const L = soldList(); return kFold('slist', 'ขายอะไรไปบ้าง (' + L.length + ')', L.length ? L.map(x => kRow('<span style="color:' + C.dim + '">' + new Date(x.t).toTimeString().slice(0, 5) + '</span> ' + itName(x.id) + (x.sc != null ? ' <span style="color:' + C.dim + '">คะแนน ' + x.sc + '</span>' : ''), (x.v ? 'ตลาด ~' + nf(x.v) + ' · ' : '') + 'ลุงให้ ' + nf(x.g || 0) + '<br><span style="font-size:12.5px;color:' + C.dim + '">' + x.why + '</span>', '#cfd6ff')).join('') : '<div style="color:' + C.dim + ';font-size:14px">ยังไม่ได้ขายตั้งแต่อัปเดตนี้ · เก็บ 30 ชิ้นล่าสุด</div>', '#7cc6fa'); })(); };
   const rvBox = () => { const RD = (cfg.reviewDay || {})[revKey()], P = S.rvPrev;
     let h = row('🔄 คัดของในคลังวันละครั้ง' + info('ดูเฉพาะชิ้นที่บอทฝากไว้ขายตลาด ราคาตกเกณฑ์ 3 วันติดถึงเอาไปขายลุง', 'ของที่คุณฝากเอง บอทไม่ยุ่ง'), tog('storeReview'));
-    h += '<div style="font-size:14px;color:' + C.dim + ';margin:2px 0 4px">' + (RD ? 'ล่าสุด ' + (RD.day === bkkDay() ? 'วันนี้ ' : RD.day + ' ') + new Date(RD.t).toTimeString().slice(0, 5) + ' · ' + (RD.checked ? 'เช็ก ' + RD.checked + ' ชิ้น ขาย ' + RD.n + ' ชิ้น' : 'ยังไม่มีชิ้นที่บอทฝากไว้ขายตลาด') : 'ยังไม่เคยคัด') + (S.reviewNow ? (S.running ? ' · ⏳ กำลังกลับค่ายไปขาย' : ' · ⏳ รอทำตอนเข้าค่าย') : '') + '</div>';
+    const on = S.rvP && S.rvP.on, res = RD && RD.res, when = RD ? (RD.day === bkkDay() ? 'วันนี้ ' : RD.day + ' ') + new Date(RD.t).toTimeString().slice(0, 5) : '', ln = (c, t, b) => '<div data-rvst="1" style="font-size:' + (b ? 15 : 14) + 'px;color:' + c + ';margin:2px 0 4px;line-height:1.5' + (b ? ';font-weight:700' : '') + '">' + t + '</div>';
+    h += on ? ln('#ffd27a', rvTxt(), 1) + (S.rvP.n ? '<div style="height:6px;border-radius:3px;background:#0d1124;overflow:hidden;margin:0 0 6px"><div style="height:100%;width:' + Math.round(S.rvP.i / S.rvP.n * 100) + '%;background:' + (S.rvP.st === 'sell' ? '#5ed39a' : '#ffd27a') + '"></div></div>' : '') :
+      S.reviewNow ? ln('#ffd27a', S.running ? '⏳ กำลังกลับค่ายไปขาย' : '⏳ จะขายตอนเข้าค่าย', 1) :
+      res ? (res.sold >= res.all ? ln('#5ed39a', '✅ เสร็จแล้ว ' + when + ' · ขาย ' + res.sold + ' ชิ้น +' + nf(res.got), 1) : ln('#ffb454', '⚠ ' + when + ' · ขายได้ ' + res.sold + '/' + res.all + ' ชิ้น' + (res.got ? ' +' + nf(res.got) : '') + (res.left ? ' · อีก ' + res.left + ' ชิ้นอยู่ในกระเป๋า' : '') + (res.all - res.sold - res.left > 0 ? ' · ' + (res.all - res.sold - res.left) + ' ชิ้นยังไม่ได้เบิก' : ''), 1)) :
+      ln(C.dim, RD ? 'ล่าสุด ' + when + ' · ' + (RD.checked ? 'เช็ก ' + RD.checked + ' ชิ้น เอาไปขาย ' + RD.n + ' ชิ้น' : 'ยังไม่มีชิ้นที่บอทฝากไว้ขายตลาด') : 'ยังไม่เคยคัด');
+    if (on) return h;   // กำลังทำอยู่ → ไม่มีปุ่มให้กดซ้ำ
     h += '<div style="display:flex;gap:6px;margin:4px 0">' + btnS('rvlist', S.rvBusy ? 'กำลังเช็กราคา…' : '👁 หาของที่ไม่ควรเก็บในคลัง') + '</div>';
     if (P) { h += '<div style="border:1px solid ' + C.line + ';border-radius:8px;padding:6px;margin:4px 0">';
       if (P.err) h += '<div style="color:#ff8f8f;font-size:14px">ถามราคาตลาดไม่ได้ ลองใหม่อีกครั้ง</div>';
@@ -6074,7 +6083,7 @@
     if (a === 'altdel' || a === 'altup') { const id = ab.dataset.id, L = (cfg.bossAlt || []).slice(), i = L.indexOf(id); if (i >= 0) { if (a === 'altdel') L.splice(i, 1); else if (i > 0) { L.splice(i, 1); L.splice(i - 1, 0, id); } cfg.bossAlt = L; save(); } ui(); return; }
     if (a === 'mpopen') { if (MP && MP.style.display !== 'none') mpClose(); else mpOpen(); return; }
     if (a === 'mknear') { S.mkNear = !S.mkNear; ui(); return; }
-    if (a === 'rvlist') { if (S.rvBusy) return; S.rvBusy = 1; S.rvOff = null; S.rvPrev = null; ui(); reviewList(true).then(R => { S.rvPrev = R || { err: 1 }; }).catch(() => { S.rvPrev = { err: 1 }; }).finally(() => { S.rvBusy = 0; ui(); }); return; }
+    if (a === 'rvlist') { if (S.rvBusy || (S.rvP && S.rvP.on)) return; S.rvBusy = 1; S.rvOff = null; S.rvPrev = null; ui(); reviewList(true).then(R => { S.rvPrev = R || { err: 1 }; }).catch(() => { S.rvPrev = { err: 1 }; }).finally(() => { S.rvBusy = 0; ui(); }); return; }
     if (a === 'rvclose') { S.rvPrev = null; S.rvOff = null; ui(); return; }
     if (a === 'rvx') { const O = S.rvOff = S.rvOff || new Set(), u = ab.dataset.u; if (O.has(u)) O.delete(u); else O.add(u); ui(); return; }
     if (a === 'fltimp') { const n = fltImport(); S.fltMsg = n ? '✅ ดึงค่ามาแล้ว ' + n + ' ค่า' : '❌ ไม่เจอค่าของบอทเดิม'; S.fold = S.fold || {}; S.fold.fltadv = true; log('🏆 ดึงค่าตัวกรองจากบอทเดิม: ' + n + ' ค่า'); hotRefresh(); ui(); return; }
@@ -6098,7 +6107,7 @@
     if (a === 'mknow') { S.mkNow = 1; if (S.running) { log('⚖️ กลับค่ายไปวางขายตลาด แล้วกลับมาฟาร์มต่อ'); ui(); return; }
       if (!inCampHud()) { log('⚖️ จะวางขายตลาดตอนเข้าค่ายรอบหน้า'); ui(); return; }
       if (S.busy) { log('⚖️ รอขั้นตอนเดิมเสร็จก่อน แล้วค่อยกดใหม่'); return; } log('⚖️ วางขายตลาด → เดินไปหาลุงโกโก้'); campDo('วางขายตลาด', () => doSell()); return; }
-    if (a === 'rvnow') { const L = rvSel(); if (!L.length || !cfg.sellEquip) return; S.rvGo = L.map(x => String(x.c.u)); S.reviewNow = 1; if (S.running) { log('🔄 กลับค่ายไปขาย ' + L.length + ' ชิ้นที่ยืนยัน แล้วกลับมาฟาร์มต่อ'); ui(); return; }
+    if (a === 'rvnow') { const L = rvSel(); if (!L.length || !cfg.sellEquip || (S.rvP && S.rvP.on)) return; S.rvGo = L.map(x => String(x.c.u)); S.reviewNow = 1; if (S.running) { log('🔄 กลับค่ายไปขาย ' + L.length + ' ชิ้นที่ยืนยัน แล้วกลับมาฟาร์มต่อ'); ui(); return; }
       if (!inCampHud()) { log('🔄 จะขาย ' + L.length + ' ชิ้นที่ยืนยันตอนเข้าค่ายรอบหน้า'); ui(); return; }
       if (S.busy) { log('🔄 รอขั้นตอนเดิมเสร็จก่อน แล้วค่อยกดใหม่'); return; } log('🔄 ขาย ' + L.length + ' ชิ้นที่ยืนยัน → เดินไปหาลุงโกโก้'); { const L2 = S.rvGo; campDo('ขายชิ้นที่ยืนยัน', () => rvSell(L2)); } return; }
     if (a === 'setscan') { S.setRank = null; S.setSigT = 0; setScan(); return; }
@@ -6565,6 +6574,7 @@
   setInterval(() => { try { if (S.running) aheadTick(); } catch (e) { } }, 5000);
   // ---- มีอะไรใหม่
   const NEWS = [
+    ['0.0.25', '1 ม.ค. 2027', ['ขายของที่ยืนยันจากคลัง เห็นว่าเบิก/ขายถึงชิ้นไหนแล้ว และบอกเมื่อเสร็จพร้อมเงินที่ได้', 'เบิกของออกจากคลังเร็วขึ้น']],
     ['0.0.24', '1 ม.ค. 2027', ['หนีบอสเลือกจากช่องเดียว "หนีแล้วไปไหน": แมพที่อ่อนกว่า แมพที่เลือกเอง กลับค่ายรอ หรือหยุดบอท', 'บอกชื่อแมพที่จะไปทันที', 'แมพที่เลือกเองถ้าแรงกว่าแมพที่ฟาร์ม จะขึ้นเตือน', 'ตัวเลเวลเต็ม: ตายครบแล้วพักแมพ 2 ชม. ค่อยกลับ บอกไว้ในช่องเลือกเลย']],
     ['0.0.23', '1 ม.ค. 2027', ['ตายครบแล้วไม่ต้องหยุด เลือกได้ว่าให้ไปแมพที่อ่อนกว่า แมพที่แนะนำ แมพที่เลือกเอง หรือหยุด', 'เลเวลอัพแล้วกลับแมพเดิมให้เอง หรือจะให้อยู่แมพใหม่ก็ได้', 'หนีบอสจะไม่ไปแมพที่แรงกว่าแมพที่เลือกไว้', 'ตั้งแยกตามตัวละครได้']],
     ['0.0.22', '1 ม.ค. 2027', ['กล่องราคาใต้ไอเทมแบบใหม่ เห็นว่าแพงหรือถูกกว่าปกติ ขึ้นเร็วขึ้น และไม่หดไปหดมา', 'ของที่ผูกตัวจะบอกว่าขายไม่ได้', 'ต้มยาระหว่างทำธุระในค่าย ไม่ต้องยืนรอ 20 วินาที', 'ซื้อยาสีที่สองรอปุ่มพร้อมก่อนกด']],
