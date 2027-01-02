@@ -27,7 +27,7 @@
   // ===== กันพังลามแบบโดมิโน: ส่วนไหนของแผงพัง → ขึ้นแค่กล่องเตือนตรงนั้น ส่วนอื่นและตัวบอทยังทำงานต่อ =====
   const ISO_ERR = {};
   const newsNew = () => { try { return localStorage.getItem('ncbx_news') !== BOT_VER; } catch (e) { return false; } };   // ยังไม่ได้เปิดอ่านของรุ่นนี้
-  const BOT_VER = '0.0.45';   // ต้องตรงกับ manifest.json (แสดงที่หัวแผง)
+  const BOT_VER = '0.0.46';   // ต้องตรงกับ manifest.json (แสดงที่หัวแผง)
   const iso = (name, fn) => { try { const r = fn(); return r == null ? '' : r; } catch (e) {
     const now = Date.now(), msg = (e && e.message) || String(e);
     if (!ISO_ERR[name] || now - ISO_ERR[name].t > 60000) { ISO_ERR[name] = { t: now, msg }; try { console.warn('[NightCamp BOT] ' + name + ':', e); } catch (x) { } }
@@ -476,23 +476,26 @@
     log(what + ': ยังโดนตีอยู่ (เกิน 20 วิ) → ข้ามรอบนี้'); return false;
   };
   // ต้มยาตรง: สั่งคำสั่งเกม NC.Brew.brew(game, สูตร, ล็อต) ตัวเดียวกับที่ปุ่มในหน้างานฝีมือเรียก (ไม่เปิดหน้าต่าง) · ไม่ได้ผล → ถอยไปกดปุ่มแบบเดิม
+  const BREW_N = [10, 5, 1];   // ล็อตต่อครั้ง = ปุ่ม ต้ม 100 / 50 / 10
+  // วัสดุและเหรียญพอต้มครบทั้งสองสีไหม (ถามเกมด้วยจำนวนล็อตรวม) · ไม่แน่ใจ = ไม่พอ
+  const brewBoth = () => { try { const B = NC.Brew, p = GM().player, per = (r => (B.batchOf ? B.batchOf(r) : B.BATCH) || 10), K = ['red', 'blue'].map(k => { const z = { 'เล็ก': 's', 'กลาง': 'm', 'ใหญ่': 'l' }[potSz(k)] || potSz(k), id = k + (z && z !== 's' ? '_' + z : ''); return { id, n: Math.ceil((pTgt(k) - potN(k)) / per((B.RECIPES || []).find(x => x.id === id))) }; }), t = K[0].n + K[1].n; return t > 0 && K.every(x => (B.plan(p, x.id, t) || {}).ok); } catch (e) { return false; } };
   const brewDirect = async (color, size, target, getCount, F) => {
     const B = window.NC && NC.Brew, g = GM(); if (!B || !B.plan || !B.brew || !g) return 'ui';
     const sz = { 'เล็ก': 's', 'กลาง': 'm', 'ใหญ่': 'l' }[size] || size, rid = color + (sz && sz !== 's' ? '_' + sz : ''), R = (B.RECIPES || []).find(x => x.id === rid); if (!R) return 'ui';
     const per = (B.batchOf ? B.batchOf(R) : B.BATCH) || 10; let first = true;
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 40; i++) {
       const c = (() => { try { return potN(color); } catch (e) { return getCount(); } })(); if (c == null || c >= target) return 'ok';
       const p = GM().player, P1 = B.plan(p, rid, 1); if (!P1) return 'ui';
       if (!P1.ok) { if (!F || !F.q) log('ต้มยา' + (color === 'red' ? 'แดง' : 'ฟ้า') + ': ' + (P1.short > 0 ? 'วัสดุมอนไม่พอ (ขาด ' + P1.short + ')' : 'เหรียญไม่พอ') + ' → ข้าม'); return 'ok'; }
       if (first) { first = false; const bw = brewWorth(P1, color === 'red' ? 'แดง' : 'ฟ้า', size, per); if (bw != null ? bw <= 0 : !(P1.save > 0)) { log('ต้มยา' + (color === 'red' ? 'แดง' : 'ฟ้า') + ': ไม่ถูกกว่าซื้อ (ขายวัสดุแล้วซื้อยาคุ้มกว่า) → ข้าม ให้ร้านเติมแทน'); return 'ok'; } }
-      let n = Math.max(1, Math.floor((target - c) / per)); while (n > 1 && !(B.plan(p, rid, n) || {}).ok) n--;
+      const nx = Math.floor((target - c) / per), n = BREW_N.find(k => k <= nx && (B.plan(p, rid, k) || {}).ok) || 1;   // v0.0.46: เกมรับเฉพาะจำนวนที่มีปุ่ม (จำนวนอื่นตอบ invalid brew)
       const gc = () => { try { return potN(color); } catch (e) { return getCount(); } }, g0 = gc();   // นับจากข้อมูลตัวละครตรงๆ (ไม่พึ่งแถบยา ซึ่งอ่านเป็น 0 ได้ตอนเพิ่งเกิด)
       if (F) srvErrHook(); const tF = Date.now(); let r = false; try { r = B.brew(GM(), rid, n); } catch (e) { log('ต้มยาตรง: error ' + (e && e.message)); return 'ui'; }
       if (r && typeof r.then === 'function') { try { r = await r; } catch (e) { log('ต้มยาตรง: error ' + (e && e.message)); return 'ui'; } }
       const okC = await waitFor(() => gc() !== g0 || (F && srvErrSince(tF)), r === false ? F ? 500 : 1200 : F ? 3000 : 6000, 100) && gc() !== g0;   // เกมตอบว่าไม่สำเร็จทันที → ไม่รอ 6 วิ
       if (!okC && F) { F.why = srvErrSince(tF) || (r === false ? 'เกมไม่ส่งคำสั่ง' : 'เซิร์ฟเวอร์ไม่ตอบ'); return 'no'; }
       if (!okC) { log('ต้มยาตรง: สั่ง ' + rid + ' ×' + n + ' แล้วยาไม่เพิ่ม (คืนค่า ' + String(r) + ' · ยา ' + g0 + ' → ' + gc() + ' · เหรียญ ' + GM().player.coins + ')'); return 'ui'; }
-      await sleep(100);
+      S.brewCmd = (S.brewCmd || 0) + 1; await sleep(100);
     }
     return 'ok';
   };
@@ -517,8 +520,8 @@
     const nR = potOn('red') && rr != null && rr < pTgt('red'), nB = potOn('blue') && bb != null && bb < pTgt('blue');
     if (!nR && !nB) return;
     if (!F && !(await waitQuiet('ต้มยา'))) return;
-    let ok = true;
-    if (nR && nB) {   // v1.48.151: ต้มสลับสีทีละล็อต (สีที่มีน้อยกว่าก่อน) — เดิมต้มแดงจนถึงเป้า/วัสดุหมดก่อน ฟ้าเลยไม่ได้วัสดุ (แดง 13 ฟ้า 0) · วัสดุขยะใช้ร่วมกันทั้งสองสูตร
+    let ok = true; S.brewCmd = 0;
+    if (nR && nB && !brewBoth()) {   // v1.48.151: ต้มสลับสีทีละล็อต (สีที่มีน้อยกว่าก่อน) — เดิมต้มแดงจนถึงเป้า/วัสดุหมดก่อน ฟ้าเลยไม่ได้วัสดุ (แดง 13 ฟ้า 0) · วัสดุขยะใช้ร่วมกันทั้งสองสูตร
       const J = [{ k: 'red', size: potSz('red'), target: pTgt('red'), get: () => readState().red }, { k: 'blue', size: potSz('blue'), target: pTgt('blue'), get: () => readState().blue }];
       const cnt = j => { try { return potN(j.k); } catch (e) { return j.get() || 0; } };
       for (let round = 0; round < 300 && J.some(j => !j.done) && ok; round++) {
@@ -529,11 +532,11 @@
       }
     } else {
       if (nR) ok = (await brewDirect('red', potSz('red'), pTgt('red'), () => readState().red, F)) === 'ok' && ok;
-      if (nB) ok = (await brewDirect('blue', potSz('blue'), pTgt('blue'), () => readState().blue, F)) === 'ok' && ok;
+      if (nB && (ok || !F)) ok = (await brewDirect('blue', potSz('blue'), pTgt('blue'), () => readState().blue, F)) === 'ok' && ok;
     }
     if (!ok && F) { F.why = F.why || 'ใช้คำสั่งต้มตรงไม่ได้'; return; }
     if (ok) {
-      log('ต้มยา: แดง ' + readState().red + ' ฟ้า ' + readState().blue); return; }
+      log('ต้มยา: แดง ' + readState().red + ' ฟ้า ' + readState().blue + (S.brewCmd ? ' (สั่ง ' + S.brewCmd + ' ครั้ง)' : '')); return; }
     log('ต้มยาตรงไม่สำเร็จ → ลองแบบกดปุ่มในหน้างานฝีมือ'); await doBrewUI();
   };
   const doBrewUI = async () => {
@@ -2236,7 +2239,7 @@
     if (g0 != null && g1 != null) { S.sold += Math.max(0, g1 - g0); log('ขายของ +' + Math.max(0, g1 - g0).toLocaleString() + ' (น้ำหนักเหลือ ' + wt() + ')'); S.sellTail = { until: Date.now() + 30000, g: g1 }; }
     try { if ((S.buyQ && S.buyQ.length) || cfg.mktAuto || setBuyOn()) { act('เช็กตลาด/ซื้อของที่ตั้งไว้'); await mktBuyPass(GM()); w = await openShop(); } } catch (e) { if (e && e.message === 'STOP') throw e; log('ซื้อจากตลาด: ผิดพลาด ' + (e && e.message)); }
     if (S.brewWant) try { if (!(await brewIn(1))) return;
-        if (S.brewWant) { S.brewEnd = 1; if (cfg.buyPots) { log('ต้มยา: ลอง ' + (S.brewF || 0) + ' ครั้ง ยังต้มไม่ได้' + (brewWhyT() ? ' (' + brewWhyT() + ')' : '') + ' → ซื้อยาแทนรอบนี้'); if (!S.brSrc && (S.brewWhy || {})['เกมไม่ส่งคำสั่ง']) { S.brSrc = 1; try { log('🧪 คำสั่งต้มของเกม: ' + String(NC.Brew.brew).replace(/\s+/g, ' ').slice(0, 1200)); } catch (e) { } } } else { act('ต้มยา'); await closeAll(); await brewSpend(() => doBrew()); await closeAll(); w = await openShop(); if (!w) { S.brewWant = 0; return; } } S.brewWant = 0; }
+        if (S.brewWant) { S.brewEnd = 1; if (cfg.buyPots) { log('ต้มยา: ลอง ' + (S.brewF || 0) + ' ครั้ง ยังต้มไม่ได้' + (brewWhyT() ? ' (' + brewWhyT() + ')' : '') + ' → ซื้อยาแทนรอบนี้'); if (!S.brSrc && ((S.brewWhy || {})['เกมไม่ส่งคำสั่ง'] || /invalid/.test(brewWhyT()))) { S.brSrc = 1; try { log('🧪 คำสั่งต้มของเกม: ' + String(NC.Brew.brew).replace(/\s+/g, ' ').slice(0, 1200)); } catch (e) { } } } else { act('ต้มยา'); await closeAll(); await brewSpend(() => doBrew()); await closeAll(); w = await openShop(); if (!w) { S.brewWant = 0; return; } } S.brewWant = 0; }
       } catch (e) { S.brewWant = 0; if (e && e.message === 'STOP') throw e; log('ต้มยา: ผิดพลาด ' + (e && e.message)); }
     if (heldM && cfg.sellMats) try { act('ขายวัสดุที่กันไว้ต้ม'); if (await matPut(GM())) await sleep(1200); dirty = true; await sellMatsNow(true); await reopen(); } catch (e) { if (e && e.message === 'STOP') throw e; log('ขายวัสดุ: ผิดพลาด ' + (e && e.message)); }
     if (!(await reopen())) return; try { act('ซื้อยา'); await buyPots(shopWin() || w); } catch (e) { if (e && e.message === 'STOP') throw e; log('ซื้อยา: ผิดพลาด ' + (e && e.message)); }
@@ -7245,6 +7248,7 @@
   setInterval(() => { try { if (S.running) aheadTick(); } catch (e) { } }, 5000);
   // ---- มีอะไรใหม่
   const NEWS = [
+    ['0.0.46', '2 ม.ค. 2027', ['🧪 ต้มยาก้อนใหญ่ก่อน: ครั้งละ 100 → 50 → 10 ขวด เหมือนปุ่มในเกม · วัสดุพอทั้งสองสี = ต้มทีละสีจนถึงเป้า ไม่สลับทีละ 10']],
     ['0.0.45', '2 ม.ค. 2027', ['⚖️ วางขาย: ของที่ราคาเพิ่งขึ้นใช้ราคาตลาดตอนนี้ ไม่ลดกลับไปราคาเก่า · ของขายเร็วที่ค้างเกิน 24 ชม. และมีคนขายถูกกว่า ลดราคาตามตลาด', '🧪 ต้มยา: ลองซ้ำหลายจังหวะระหว่างทำธุระในค่าย ก่อนยอมซื้อยา', '❤️ กินยาแดงจนเลือดถึง 80% ก่อนออกไปฟาร์ม']],
     ['0.0.44', '2 ม.ค. 2027', ['✉ เงินที่รอในจดหมาย: บอกใต้เงินสดและบนจอดำ พร้อมเตือนฉบับที่ใกล้หมดอายุ', '🧪 ต้มยาแค่ถึงเป้าที่ตั้งไว้ ไม่ต้มเผื่อแล้ว กระเป๋าจะได้ไม่หนัก']],
     ['0.0.43', '2 ม.ค. 2027', ['🏠 กลับค่ายเร็วขึ้น: เช็กราคาไว้ก่อนระหว่างฟาร์ม หน้าตลาดไม่เด้ง และเปิดร้านลุงน้อยรอบลง', '🧪 ต้มยา: สั่งต้มจริงแม้หน้าเกมบอกว่ายังสู้อยู่ และต้มเผื่อรอบหน้า · สถิติแยกซื้อยากับต้มยา', '⚖️ ของผูกตัวไม่ทำให้หยุดวางขายแล้ว และลองฝากเข้าคลังให้']],
